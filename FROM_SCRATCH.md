@@ -1,7 +1,29 @@
+# INDEX
+
+- [0. 筹备阶段](#s0)
+- [1. 定案阶段](#s1)
+- [2. 准备数据阶段](#s2)
+  - [2.1 原图获取](#s2-1)
+  - [2.2 清洗与规范化](#s2-2)
+  - [2.3 自动打标（caption）](#s2-3)
+  - [2.4 数据集配置与预检](#s2-4)
+  - [2.5 可选：Pixiv 补充数据](#s2-5)
+- [3. 模型与环境准备](#s3)
+- [4. 云端上传与开机](#s4)
+- [5. 训练阶段](#s5)
+- [6. 出图与权重扫描阶段](#s6)
+- [7. 验收与选型](#s7)
+- [8. 收尾与交付](#s8)
+- [9. 常见坑（速查）](#s9)
+
+---
+
 # FROM SCRATCH — Anima 2B Tsukiyo 画风 LoRA TODO
 
 > 目标：从零做出一个可用的 Anima 2B 画师风格 LoRA，并完成逐 epoch / 逐权重对比与验收。
 > 触发词：`tsukiyo_style`。本地只做准备，不用本机训练。
+
+<a id="s0"></a>
 
 ## 0. 筹备阶段
 
@@ -12,6 +34,8 @@
 - [ ] 准备 SSH：本机/WSL（如用 137.1 也加上）公钥配置到平台。
 - [ ] 确认磁盘：至少 30GB 可用空间（模型约 5.3GB + 数据集约 1.2GB + 环境/输出）。
 - [ ] 记录本次实验目录与日期：`outputs/tsukiyo_style_lora/`、`outputs/samples/`。
+
+<a id="s1"></a>
 
 ## 1. 定案阶段
 
@@ -24,7 +48,11 @@
 - [ ] 权重扫描范围定案：默认 `0.2 0.4 0.6 0.8 1.0 1.2`（`WEIGHT_SWEEP`），参考权重 `1.0`。
 - [ ] 预算定案：训练+扫参预计 2–3h；记录可接受最高费用（vGPU-32GB 约 ¥3.3–5；A4000 约 ¥2.5–4）。
 
+<a id="s2"></a>
+
 ## 2. 准备数据阶段
+
+<a id="s2-1"></a>
 
 ### 2.1 原图获取
 
@@ -34,6 +62,8 @@
   ```
 - [ ] 核对 `data/00_raw_original/` 文件数与清单：`data/.state/ehentai_originals_manifest.json`（435 张、无失败项；失败可重跑补漏）。
 
+<a id="s2-2"></a>
+
 ### 2.2 清洗与规范化
 
 - [ ] 生成训练图集（统一重命名 `tsukiyo_001...`、保留原格式、去重/跳过损坏/过小图）：
@@ -42,6 +72,8 @@
   ```
 - [ ] 核对产出：`data/01_dataset/`、`data/training/dataset.toml`、`data/01_dataset/_dataset_stats.json`。
 - [ ] 抽查 10–20 张：方向、分辨率、无重复、无错图。
+
+<a id="s2-3"></a>
 
 ### 2.3 自动打标（caption）
 
@@ -53,6 +85,8 @@
 - [ ] 核对：每张图有同名 `.txt`；首词为 `tsukiyo_style`；`_tag_report.csv` / `_tag_freq.txt` 已生成。
 - [ ] 人工抽查 10 条字幕：无明显错标/漏标/敏感分级标签。
 
+<a id="s2-4"></a>
+
 ### 2.4 数据集配置与预检
 
 - [ ] 检查 `data/training/dataset.toml`：`image_dir` 指向 `data/01_dataset`，1024×1024、bucket、batch 1、dropout 0.05、shuffle false。
@@ -60,6 +94,8 @@
   ```bash
   python scripts/verify_assets.py --skip-hash
   ```
+
+<a id="s2-5"></a>
 
 ### 2.5 可选：Pixiv 补充数据（默认不混入 435 张主数据集）
 
@@ -77,6 +113,8 @@
   ```
 - [ ] 若要把补充图并入训练：导出/解包到 `data/01_dataset/`（含同名 `.txt`），重新跑 `verify_assets.py` 和 `prepare_dataset.py`，确认数量与配置后再训练。
 
+<a id="s3"></a>
+
 ## 3. 模型与环境准备
 
 - [ ] 本地准备三件套 + WAI（跳过已有文件）：
@@ -93,6 +131,8 @@
   ```
   确认项：PyTorch≥2.5 + CUDA 12 可用、sd-scripts 已装、`vendor/sd-scripts/anima_train_network.py` 存在、`nvidia-smi` 显存≥16GB、bf16 可用。
 
+<a id="s4"></a>
+
 ## 4. 云端上传与开机
 
 - [ ] 打包上传仓库（不含原图备份/模型/输出；`data/01_dataset` 约 1.2GB）：
@@ -103,6 +143,8 @@
 - [ ] 开机选镜像：PyTorch 2.5.1 / Python 3.12 / CUDA 12.4；确认 GPU 独占、按量计费。
 - [ ] 解压项目、放好数据与模型（或让 `cloud_bootstrap.sh` 下载），跑 `python scripts/verify_assets.py --dataset-only`。
 - [ ] 跑一次 `nvidia-smi` 与 `python -c "import torch; print(torch.__version__, torch.cuda.is_available())"`。
+
+<a id="s5"></a>
 
 ## 5. 训练阶段
 
@@ -123,6 +165,8 @@
   ```
 - [ ] 训练中观察：日志里的 `s/it`、loss 是否 NaN、每次 epoch 是否有 checkpoint `*-000001.safetensors` 等；OOM 时设 `BLOCKS_TO_SWAP=4` 重试（变慢）。
 - [ ] 记录实际训练耗时与费用（按平台账单/小时价）。
+
+<a id="s6"></a>
 
 ## 6. 出图与权重扫描阶段
 
@@ -147,6 +191,8 @@
   ```
   报告：`outputs/samples/cartesian_report.json`；缺失/重复/多出的 seed/目录均会报 FAIL。
 
+<a id="s7"></a>
+
 ## 7. 验收与选型
 
 - [ ] 对比无 LoRA 基线 vs epoch 1–5：画风相似度、脸部/线稿、提示词遵循度、背景细节。
@@ -155,6 +201,8 @@
 - [ ] 固定权重再验证其他 prompt（换头发颜色/服装/场景）；必要时用 WAI-ANIMA1 做泛化对照。
 - [ ] 如仍欠拟合：保留现有 state，续训到 6–8 epoch；如过拟合：选更早 epoch 或更低权重。
 
+<a id="s8"></a>
+
 ## 8. 收尾与交付
 
 - [ ] 下载/备份选定 checkpoint 与样本图（样本约 100–200MB）；记录文件名与 SHA256。
@@ -162,6 +210,8 @@
 - [ ] 关闭云端 GPU 实例（避免继续计费）；保留需要的 checkpoint/state。
 - [ ] 更新项目文档：本次选择、权重、seed、prompt 表版本、检测报告、耗时/费用。
 - [ ] 可选发布 Civitai（R18 走 `civitai.red`）：登录 → 创建模型（Type=LoRA、Category=Style、Base Model=Anima、trigger `tsukiyo_style`）→ 上传 `.safetensors` → 写版本/训练参数 → 发示例图（mature 标记）→ 复核 CircleStone 非商用许可后再发布。
+
+<a id="s9"></a>
 
 ## 9. 常见坑（速查）
 
