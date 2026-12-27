@@ -5,7 +5,7 @@
 输出：每个图旁边写 <同名>.txt；目录下写 _tag_report.csv 与 _tag_freq.txt
 
 规则：
-  - 取 general(category=0) 标签，概率 ≥ TAG_THRESHOLD，按概率降序
+  - 取 general(category=0) 标签，概率 ≥ TAG_THRESHOLD，按概率降序，最多保留 TAG_MAX_COUNT 个（默认 50）
   - 丢 character(category=4) / rating(category=9)；丢和触发词重名的
   - 彩图：强制删掉 monochrome/greyscale/manga 误判
   - 黑白组：强制补 EXTRA_TAGS_BW（默认 monochrome, greyscale, manga）
@@ -101,6 +101,8 @@ def main() -> int:
         if t.strip()
     }
     dropped = Counter()
+    max_tags = int(ENV.get("TAG_MAX_COUNT", "50"))
+    truncated = 0
 
     total = 0
     for d in [Path(x) for x in args.dirs]:
@@ -131,6 +133,9 @@ def main() -> int:
                         dropped[name] += 1
                         continue
                     tags.append(name)
+                if max_tags > 0 and len(tags) > max_tags:
+                    truncated += 1
+                    tags = tags[:max_tags]
             if is_bw_dir:
                 for t in extra_bw:
                     if t.lower() not in {x.lower() for x in tags}:
@@ -154,6 +159,9 @@ def main() -> int:
         log("tag", f"{d.name}: {len(files)} 张打好 → 高频 tag 前 10: "
                     + ", ".join(f"{t}×{c}" for t, c in freq.most_common(10)))
 
+    if truncated:
+        log("tag", f"{truncated} 张图 WD14 标签超过 TAG_MAX_COUNT={max_tags} → 只保留概率最高的 {max_tags} 个"
+                   "（防 75 token 截断并降噪；字幕上限配合 train.sh 的 --max_token_length 225）")
     if dropped:
         log("tag", "按 DROP_TAGS 剔除的 tag（前 20）："
             + ", ".join(f"{t}×{c}" for t, c in dropped.most_common(20)))

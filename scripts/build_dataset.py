@@ -86,6 +86,13 @@ def main() -> int:
 
     shuffle_str = "true" if ENV.get("SHUFFLE_CAPTION", "1") == "1" else "false"
     keep_tokens = max(1, int(ENV.get("KEEP_TOKENS", "1")))
+    cap_dropout = min(1.0, max(0.0, float(ENV.get("CAPTION_DROPOUT", "0.05"))))
+    tag_dropout = min(1.0, max(0.0, float(ENV.get("TAG_DROPOUT", "0.0"))))
+    drop_lines = ""
+    if cap_dropout > 0:
+        drop_lines += f"caption_dropout_rate = {cap_dropout:g}\n"
+    if tag_dropout > 0:
+        drop_lines += f"caption_tag_dropout_rate = {tag_dropout:g}\n"
     subsets = []
     for img_dir, n, r in ((col_dir, n_c, rc), (bw_dir, n_b, rb)):
         if n == 0 or r == 0:
@@ -96,7 +103,8 @@ def main() -> int:
             f"num_repeats = {r}\n"
             f"shuffle_caption = {shuffle_str}\n"
             f"keep_tokens = {keep_tokens}\n"
-            'caption_extension = ".txt"\n'
+            + drop_lines
+            + 'caption_extension = ".txt"\n'
         )
 
     toml = (
@@ -122,7 +130,7 @@ def main() -> int:
         f"每 epoch 图数 = {per_epoch}  → 每 epoch 步数(bs={batch}) = {steps}",
         f"彩图占比 = {total_pct:.1f}%  (目标 {color_ratio * 100:.0f}%)",
         f"v1 训练 {epochs} epochs → 约 {steps * epochs} 步",
-        f"shuffle_caption={shuffle_str} keep_tokens={keep_tokens}",
+        f"shuffle_caption={shuffle_str} keep_tokens={keep_tokens} caption_dropout={cap_dropout:g} tag_dropout={tag_dropout:g}",
         f"缺字幕自动补触发词：color {miss_c} 张 / bw {miss_b} 张",
         f"dataset.toml → {ds / 'dataset.toml'}",
     ]

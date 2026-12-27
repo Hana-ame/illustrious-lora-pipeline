@@ -6,7 +6,7 @@ GitHub: https://github.com/Hana-ame/illustrious-lora-pipeline
 
 - 运行环境：Linux + NVIDIA GPU（≥16GB 显存，推荐 AutoDL 的 3090 24G / 4090 24G）
 - 全流程：等素材 → 装环境/下模型 → 切镜 → 去重(哈希+头数+CCIP) → 彩/黑白分流+超分 → WD14 反推标签 → 组数据集(彩 63% / 黑白 + repeats + 分桶 512–1536) → v1 14 epoch → v2 续训 2 epoch(d_coef 0.6) → 自动验收出图(Hires.fix + A/B) → 导出成品 + 模型卡
-- **完整操作手册见 [WORKFLOW.md](WORKFLOW.md)**；本文件是工程说明。
+- **完整操作手册见 [WORKFLOW.md](WORKFLOW.md)**；**优化方案见 [OPTIMIZATIONS.md](OPTIMIZATIONS.md)**；本文件是工程说明。
 
 ## 30 秒上手（AutoDL 等租用实例）
 
@@ -97,3 +97,4 @@ logs/                    pipeline.log / boot.log
 - 16GB 显存铁律：验收出图时不要同时开 llama-server（脚本里已保证用完即杀）；训练 bs=2 若 OOM 把 `BATCH_SIZE` 改 1。
 - **坑清单审计（2026-12-27）新增旋钮**：`DROP_TAGS`（剔掉 WD14 标错的永久特征 tag）、`SHUFFLE_CAPTION`/`KEEP_TOKENS`（角色 LoRA 可 A/B 关 shuffle）、`FINAL_CKPT`（按 06_eval 指定导出档；默认最后一档只是占位）、`TORCH_INDEX_URL`；`config/prompts.txt` 增 2 条新场景/新服装泛化 prompt；`TRIGGER` 含空格/逗号会在 tag/build 直接报错。
 - **仍需人眼抽检**：自动流程不检测水印/糊图/姿势多样性，`AUTO_MODE=1` 不会在打标后停下复核 WD14 错标；首跑建议 `AUTO_MODE=0` 手挑，并看 `data/03_selected_*/_tag_freq.txt` / `_tag_report.csv`；自动验收只跑强度 1.0，定档前按 WORKFLOW 5.7 补扫 0.6/0.8/1.0。
+- **优化方案（2026-12-27）**：详见 [`OPTIMIZATIONS.md`](OPTIMIZATIONS.md)。已默认 `TAG_MAX_COUNT=50`、`CAPTION_DROPOUT=0.05`、`--max_token_length 225`；新增 `USE_DEBIASED_LOSS`、`TRAIN_TEXT_ENCODER`/`TEXT_ENCODER_LR`、`GRADIENT_CHECKPOINTING`、`MIN_SNR_GAMMA` 等 A/B 开关（一次只改一项）。

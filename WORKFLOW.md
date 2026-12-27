@@ -77,6 +77,7 @@
 | `DEDUP_HAMMING` | `5` | dhash 汉明距离 ≤5 视为重复 |
 | `CCIP_KEEP_MAX` | `0.32` | 与参考图 CCIP 距离 > 该值剔除；`data/00_ref` 为空时自动跳过 CCIP |
 | `TAG_THRESHOLD` | `0.35` | WD14 标签概率阈值 |
+| `TAG_MAX_COUNT` | `50` | 每图最多保留几个 WD14 tag（按概率截断；防 >75 token 被默认截断 + 降噪；0=不限） |
 | `CAPTION_SPACES` | `0` | 0=保留 danbooru 下划线（Illustrious 习惯）；1=换成空格 |
 | `UPSCALE_MIN_SIDE` / `UPSCALE_MAX_SIDE` | `1024` / `4096` | 超分触发短边 / 长边上限 |
 | `COLOR_SAT_RATIO` | `0.06` | 饱和度 >40 的像素占比 ≥ 该值判定为彩图 |
@@ -85,6 +86,7 @@
 | `DATASET_COLOR_RATIO` | `0.63` | 彩图目标占比（原图 62–65%） |
 | `MAX_REPEATS` | `30` | 单张 repeats 上限（原图彩 12 / 黑白 2） |
 | `SHUFFLE_CAPTION` / `KEEP_TOKENS` | `1` / `1` | shuffle_caption 开关（角色 LoRA 触发词不灵时可设 0 做 A/B）/ 锁定字幕最前 N 个 token |
+| `CAPTION_DROPOUT` / `TAG_DROPOUT` | `0.05` / `0.0` | 随机丢整条字幕 / 随机丢单个 tag 的概率（增强触发词绑定；要关设 0） |
 | `TRAIN_EPOCHS` / `TRAIN_SAVE_EVERY` | `14` / `2` | v1 轮数 / 每 N epoch 存一档 |
 | `CONTINUE_EPOCHS` | `2` | v2 续训轮数（0=不续训） |
 | `D_COEF` / `CONTINUE_D_COEF` | `0.8` / `0.6` | Prodigy d_coef：v1 / v2 续训 |
@@ -92,6 +94,10 @@
 | `RESOLUTION` / `MIN_BUCKET` / `MAX_BUCKET` / `BUCKET_STEP` | `1024` / `512` / `1536` / `64` | 分桶（max 1536 是 Illustrious v2.0 官方上限，原图写 2048 已按官方限制收紧） |
 | `BATCH_SIZE` / `SEED` | `2` / `42` | 显存不够改 `BATCH_SIZE=1` |
 | `CACHE_LATENTS` | `1` | 1=开 `--cache_latents_to_disk`（省显存加速；**不要**开 TE 缓存，见 README） |
+| `GRADIENT_CHECKPOINTING` | `1` | 1=省显存；24GB 卡可试 0 提速（约 15–25%），OOM 改回 1 |
+| `MIN_SNR_GAMMA` / `USE_DEBIASED_LOSS` | `5` / `0` | Min-SNR gamma；设 `USE_DEBIASED_LOSS=1` 改用 `--debiased_estimation_loss`（二选一 A/B） |
+| `TRAIN_TEXT_ENCODER` / `TEXT_ENCODER_LR` | `0` / `5e-5` | 1=不传 `--network_train_unet_only`，改训 TE（显存上涨；不能开 TE 缓存） |
+| `MAX_TOKEN_LENGTH` | `225` | CLIP 字幕最大 token 数（防长字幕被默认 75 截断） |
 | `FINAL_CKPT` | 空 | 导出哪一档（填 `05_lora_models` 里的文件名，如 `char_lora_v1-000008.safetensors`）；留空=最后一档（占位，建议按 06_eval 挑早档） |
 | `EVAL_SIZE` / `EVAL_STEPS` / `EVAL_CFG` / `EVAL_SEEDS` | `832x1216` / `28` / `5.0` / `1001,1002` | 自动验收：原生 1MP 同态出图参数（Euler a / 28 步 / CFG 5） |
 | `EVAL_MAX_CKPTS` | `6` | 最多挑几个 epoch 档出图（均匀抽，必含最后一档） |
@@ -156,10 +162,10 @@ bash uninstall_autostart.sh   # 卸
 按 `is_color_image`（HSV S>40 像素占比 ≥ `COLOR_SAT_RATIO`）分成彩 → `03_selected_color`、黑白 → `03_selected_manga`（若 `00_pick.txt` 存在则只处理名单内文件）。短边 < `UPSCALE_MIN_SIDE`(1024) 用 spandrel 加载 `RealESRGAN_x4plus_anime_6B.pth` 推理（tile 512/overlap 32，fp16，CUDA），长边超 `UPSCALE_MAX_SIDE`(4096) 用 LANCZOS 缩回；模型缺失时原图照抄 + 警告。报告 `data/_upscale_report.csv`。
 
 ### 5.4 打标 `tag_wd14.py`
-WD14 `SmilingWolf/wd-eva02-large-tagger-v3`（`model.onnx` + `selected_tags.csv`），预处理照官方 HF space app.py（RGBA 白底合成→RGB→补白方→BICUBIC 448→0–255 float32→BGR→加 batch 维），输出即概率。规则：只取 `category=0`（general）、概率 ≥ `TAG_THRESHOLD`(0.35)、按概率降序；丢弃与触发词重名、丢弃 `monochrome/greyscale/grayscale/manga`（彩图集）；黑白目录自动追加 `EXTRA_TAGS_BW`；字幕首词=`TRIGGER`（后跟 `, `）。`pipeline.env` 的 `DROP_TAGS` 里的词会被剔除（发色/瞳色/发饰等永久特征可借此绑到触发词而非 tag）；写 `<同名>.txt` + `_tag_report.csv` + `_tag_freq.txt`，日志会提醒你扫 `_tag_freq.txt` 复核 WD14 错标。onnxruntime 优先 CUDA，失败回退 CPU。
+WD14 `SmilingWolf/wd-eva02-large-tagger-v3`（`model.onnx` + `selected_tags.csv`），预处理照官方 HF space app.py（RGBA 白底合成→RGB→补白方→BICUBIC 448→0–255 float32→BGR→加 batch 维），输出即概率。规则：只取 `category=0`（general）、概率 ≥ `TAG_THRESHOLD`(0.35)、按概率降序，最多保留 `TAG_MAX_COUNT`(50) 个（防 75 token 截断 + 降噪）；丢弃与触发词重名、丢弃 `monochrome/greyscale/grayscale/manga`（彩图集）；黑白目录自动追加 `EXTRA_TAGS_BW`；字幕首词=`TRIGGER`（后跟 `, `）。`pipeline.env` 的 `DROP_TAGS` 里的词会被剔除（发色/瞳色/发饰等永久特征可借此绑到触发词而非 tag）；写 `<同名>.txt` + `_tag_report.csv` + `_tag_freq.txt`，日志会提醒你扫 `_tag_freq.txt` 复核 WD14 错标。onnxruntime 优先 CUDA，失败回退 CPU。
 
 ### 5.5 组数据集 `build_dataset.py`
-清空重建 `data/04_lora_dataset/{color,bw}`：彩图命名 `{TRIGGER}_c_001.ext`、黑白 `{TRIGGER}_b_001.ext`，字幕跟着复制（缺字幕只写触发词）。repeats 公式：`max(1, min(MAX_REPEATS, round(DATASET_EPOCH_IMAGES * share / n)))`，其中 share 是彩/黑白目标占比（0.63 / 0.37）——正是原图 otanashi v2 的算法：13 彩 ×12=156 + 48 黑白 ×2=96 → 252 图/epoch、彩 61.9%、126 步/epoch。写 `dataset.toml`（`enable_bucket=true, min_bucket_reso=512, max_bucket_reso=1536, bucket_reso_steps=64, bucket_no_upscale=false`；`[[datasets]] resolution="1024,1024" batch_size=2`；两个 subset：`shuffle_caption={SHUFFLE_CAPTION}`、`keep_tokens={KEEP_TOKENS}`、`caption_extension=".txt"`）+ `_dataset_summary.txt`。注意：TOML 模式下 repeats 只看 `num_repeats`，文件夹名写 `5_xxx` 无效。
+清空重建 `data/04_lora_dataset/{color,bw}`：彩图命名 `{TRIGGER}_c_001.ext`、黑白 `{TRIGGER}_b_001.ext`，字幕跟着复制（缺字幕只写触发词）。repeats 公式：`max(1, min(MAX_REPEATS, round(DATASET_EPOCH_IMAGES * share / n)))`，其中 share 是彩/黑白目标占比（0.63 / 0.37）——正是原图 otanashi v2 的算法：13 彩 ×12=156 + 48 黑白 ×2=96 → 252 图/epoch、彩 61.9%、126 步/epoch。写 `dataset.toml`（`enable_bucket=true, min_bucket_reso=512, max_bucket_reso=1536, bucket_reso_steps=64, bucket_no_upscale=false`；`[[datasets]] resolution="1024,1024" batch_size=2`；两个 subset：`shuffle_caption={SHUFFLE_CAPTION}`、`keep_tokens={KEEP_TOKENS}`、`caption_dropout_rate`（`CAPTION_DROPOUT`，默认 0.05）、`caption_tag_dropout_rate`（`TAG_DROPOUT`，默认 0 不写）、`caption_extension=".txt"`）+ `_dataset_summary.txt`。注意：TOML 模式下 repeats 只看 `num_repeats`，文件夹名写 `5_xxx` 无效。
 
 ### 5.6 训练 `train.sh`
 见第 6 节参数对照。v1 存 `{TRIGGER_SAFE}_v1-*.safetensors`（每 2 epoch 一档 + 最后一档），v2 以 v1 最后一个权重 `--network_weights` 续训并存 `{TRIGGER_SAFE}_v2-*.safetensors`。
@@ -181,12 +187,12 @@ WD14 `SmilingWolf/wd-eva02-large-tagger-v3`（`model.onnx` + `selected_tags.csv`
 |---|---|---|
 | 底模 | Illustrious-XL v2.0 | `BASE_MODEL_REPO/FILE` → `OnomaAIResearch/Illustrious-XL-v2.0` → `Illustrious-XL-v2.0.safetensors`（6.9GB，非 gated） |
 | 分辨率 / 桶 | 1024×1024，512–2048 | `RESOLUTION=1024`、`MIN_BUCKET=512`、`MAX_BUCKET=1536`（按官方上限收紧）、`BUCKET_STEP=64` |
-| 网络 | dim 32 / alpha 32，仅 UNet | `LORA_DIM=32`、`LORA_ALPHA=32`、`--network_train_unet_only` |
+| 网络 | dim 32 / alpha 32，仅 UNet | `LORA_DIM=32`、`LORA_ALPHA=32`、默认 `--network_train_unet_only`；`TRAIN_TEXT_ENCODER=1` 时改训 TE |
 | 优化器 | Prodigy lr=1.0 d_coef=0.8 | `--optimizer_type Prodigy --learning_rate 1.0 --optimizer_args decouple=True weight_decay=0.01 d_coef=0.8 use_bias_correction=True safeguard_warmup=True` |
 | 调度 | constant，warmup 0 | `--lr_scheduler constant --lr_warmup_steps 0` |
-| 稳定化 | min_snr 5.0 / noise_offset 0.03 | `--min_snr_gamma 5 --noise_offset 0.03` |
-| 精度/显存 | bf16、bs 2、sdpa、gradient_checkpointing | `--mixed_precision bf16`、`BATCH_SIZE=2`、`--sdpa`、`--gradient_checkpointing`、`--cache_latents_to_disk` |
-| 文本条件 | keep_tokens=1, shuffle | `SHUFFLE_CAPTION`（默认 1）、`KEEP_TOKENS=1`（因此**不能** `--cache_text_encoder_outputs`） |
+| 稳定化 | min_snr 5.0 / noise_offset 0.03 | `MIN_SNR_GAMMA=5`（或 `USE_DEBIASED_LOSS=1` 改用 debiased loss 做 A/B）、`--noise_offset 0.03` |
+| 精度/显存 | bf16、bs 2、sdpa、gradient_checkpointing | `--mixed_precision bf16`、`BATCH_SIZE=2`、`--sdpa`、`GRADIENT_CHECKPOINTING=1`、`--cache_latents_to_disk` |
+| 文本条件 | keep_tokens=1, shuffle | `SHUFFLE_CAPTION=1`、`KEEP_TOKENS=1`、`CAPTION_DROPOUT=0.05`（因此**不能** `--cache_text_encoder_outputs`）；`MAX_TOKEN_LENGTH=225`、`TAG_MAX_COUNT=50` 防截断 |
 | 轮数 | 14–16 epoch，每 2 epoch 存 | `TRAIN_EPOCHS=14`、`TRAIN_SAVE_EVERY=2` |
 | v2 续训 | d_coef=0.6 到 e16 | `CONTINUE_EPOCHS=2`、`CONTINUE_D_COEF=0.6`、`--network_weights <v1最后>` |
 | 保存格式 | safetensors | `--save_model_as safetensors --save_precision fp16` |
@@ -234,7 +240,7 @@ WD14 `SmilingWolf/wd-eva02-large-tagger-v3`（`model.onnx` + `selected_tags.csv`
 | `缺底模/WD14` | 跑 `python scripts/fetch_assets.py`；网络差先 `source /etc/network_turbo` |
 | fetch 下载 hf 超时 | 确认 `HF_ENDPOINT=https://hf-mirror.com`；重跑即可（已下好的文件按大小跳过，不会重下） |
 | 训练 OOM | `config/pipeline.env` 改 `BATCH_SIZE=1`；确认没同时开 llama-server/WebUI；`CACHE_LATENTS=1` 保持开 |
-| 触发词不灵/角色像但绑不住 | 先设 `SHUFFLE_CAPTION=0` 重跑 build+train 做 A/B；仍不灵可试训 TE：去掉 `scripts/train.sh` 的 `--network_train_unet_only`，加 `--text_encoder_lr 5e-5`（同时**不要**开 `--cache_text_encoder_outputs`） |
+| 触发词不灵/角色像但绑不住 | 先设 `SHUFFLE_CAPTION=0` 重跑 build+train 做 A/B；仍不灵设 `TRAIN_TEXT_ENCODER=1`（等价去掉 `--network_train_unet_only`、改用 `--text_encoder_lr 5e-5`；**不要**开 `--cache_text_encoder_outputs`，OOM 就 `BATCH_SIZE=1`） |
 | 验收出黑图/NaN | SDXL VAE fp16 溢出：WebUI 加 `--no-half-vae`；脚本验收可把 `pipe.vae.to(torch.float32)`；训练保持 bf16 或加 `--no_half_vae` |
 | 50 系镜像缺 torch 装成 cu124 | `pipeline.env` 设 `TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128`，重跑 `bash install.sh` |
 | WD14 错标/漏标污染字幕 | 看 `_tag_freq.txt` 高频词，把污染 tag 写进 `DROP_TAGS`，`rm data/.state/tag.done data/.state/build.done` 后重跑 |
@@ -257,3 +263,9 @@ WD14 `SmilingWolf/wd-eva02-large-tagger-v3`（`model.onnx` + `selected_tags.csv`
 5. **AutoDL 开机自启**：官方文档没有普通实例的开机自启钩子；脚本做了 systemd/crontab/profile.d 三路，AutoDL 上实际生效的是「首次登录终端后自动后台拉起」或「弹性部署启动命令」，文档第 4 节已写清。
 6. **实跑状态**：数据步骤已本地冒烟（切镜 9/9、彩 4/黑白 5、dataset.toml 正常、导出模型卡正常），shell 过 `bash -n`、Python 过 `py_compile`；训练/验收/下载未在真实 GPU 上实跑过（本机无 ≥16GB 卡），第一次跑请盯日志。
 7. **仍需人眼抽检的残余项**：自动流水线不做水印/糊图/崩手/姿势多样性检测，`AUTO_MODE=1` 也不会在打标后停下复核 WD14 错标；首跑建议 `AUTO_MODE=0` 手挑，并至少扫一眼 `data/03_selected_*/_tag_freq.txt` 与 `_tag_report.csv`。角色 LoRA 的 `shuffle_caption` 与仅 UNet（`--network_train_unet_only`）都是常见默认但有争议——触发词不灵时按第 9 节排错做 A/B。
+
+---
+
+## 11. 优化方案
+
+见 [`OPTIMIZATIONS.md`](OPTIMIZATIONS.md)：已内置默认改动（TAG_MAX_COUNT / CAPTION_DROPOUT / MAX_TOKEN_LENGTH=225）+ A/B 实验顺序（SHUFFLE_CAPTION=0 → TRAIN_TEXT_ENCODER=1 → USE_DEBIASED_LOSS=1）+ 24GB 提速/验收提速/省钱建议与来源。

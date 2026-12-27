@@ -23,6 +23,20 @@ cd "$DS"
 export PYTHONPATH="$DS${PYTHONPATH:+:$PYTHONPATH}"
 export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
 
+LOSS_ARGS=(--min_snr_gamma "${MIN_SNR_GAMMA:-5}")
+if [ "${USE_DEBIASED_LOSS:-0}" = "1" ]; then
+  LOSS_ARGS=(--debiased_estimation_loss)
+fi
+TE_ARGS=(--network_train_unet_only)
+if [ "${TRAIN_TEXT_ENCODER:-0}" = "1" ]; then
+  TE_ARGS=(--text_encoder_lr "${TEXT_ENCODER_LR:-5e-5}")
+fi
+GC_ARGS=(--gradient_checkpointing)
+if [ "${GRADIENT_CHECKPOINTING:-1}" = "0" ]; then
+  GC_ARGS=()
+fi
+echo "[train] loss: ${LOSS_ARGS[*]} | te: ${TE_ARGS[*]} | gc: ${GC_ARGS[*]:-(off)} | max_token_length=${MAX_TOKEN_LENGTH:-225}"
+
 COMMON=(
   "$DS/sdxl_train_network.py"
   --pretrained_model_name_or_path "$MODEL"
@@ -33,16 +47,17 @@ COMMON=(
   --network_module networks.lora
   --network_dim "$LORA_DIM"
   --network_alpha "$LORA_ALPHA"
-  --network_train_unet_only
+  "${TE_ARGS[@]}"
   --optimizer_type Prodigy
   --learning_rate 1.0
   --lr_scheduler constant
   --lr_warmup_steps 0
-  --min_snr_gamma 5
+  "${LOSS_ARGS[@]}"
   --noise_offset 0.03
   --mixed_precision bf16
-  --gradient_checkpointing
+  "${GC_ARGS[@]}"
   --sdpa
+  --max_token_length "${MAX_TOKEN_LENGTH:-225}"
   --seed "$SEED"
   --max_data_loader_n_workers 2
   --persistent_data_loader_workers
