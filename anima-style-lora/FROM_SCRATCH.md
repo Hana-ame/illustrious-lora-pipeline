@@ -191,7 +191,7 @@
 - [ ] 中断复原（SSH 断开 / Ctrl-C / 机器重启后）：直接重新执行同一条 wrapper 命令（`EPOCHS=10 bash scripts/autodl_run_epoch_comparison.sh`），不要删 `outputs/tsukiyo_style_lora/*-state`、`*-state.prev` 与已有 checkpoint；脚本自动：
   - 编号 checkpoint 存在且 safetensors 头/连续 data_offsets/数据长度与 `ss_epoch` 均校验通过 → 跳过该 epoch 训练；
   - 训练中断的当前 epoch：`epoch 1` 从头重跑（同时清掉旧 `*-state.prev`）；`epoch >=2` 校验 state 目录的 `train_state.json` 的 `current_epoch == e-1` 且 `model.safetensors`/`optimizer.bin`/`scheduler.bin`/`random_states_0.pkl` 齐全未截断后 `--resume` 续训；若 state 写入中断/损坏，从 `*-state.prev` 原子恢复并重试当前 epoch；备份 state 时也先复制到临时目录校验通过再原子替换，不会覆盖已经有效的备份；
-  - 训练完成但编号快照缺失：从无编号 `<output_name>.safetensors`（校验 `ss_epoch == e`）原子补回；
+  - 训练完成且 state 已推进到 epoch e，但编号快照缺失：从无编号 `<output_name>.safetensors`（校验 `ss_epoch == e`）原子补回；若只有无编号 checkpoint 而 state 未到 e（保存中途中断的边界），则从 `*-state.prev` 恢复并重训该 epoch，不会误跳过；
   - 基线/权重样本目录：8 个 seed 齐全且每张图都能完整解码、尺寸 832×1216 才跳过；缺图/截断/尺寸不符/重复目录先清空再重生成，避免重复 seed 文件；
   - 末尾自动重建 `epoch_XX_weight_sweep.jpg`、`epoch_00-10_compare.jpg` 与 488 格 `cartesian_report.json`（拼图失败直接报错退出）；
   - 并发运行由 `outputs/.run_epoch_comparison.lock` 阻止（子进程不继承锁 fd）；现场日志写入 `outputs/samples/pipeline.log`（带时间戳，显示逐 epoch 停在哪一步）；逐 epoch 续训仅支持 `LR_SCHEDULER=constant`，其它调度器会直接拒绝运行。

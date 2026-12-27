@@ -260,6 +260,11 @@ state = out / f"{name}-state"
 if os.environ.get("MOCK_CRASH_ON_EPOCH") == str(epoch):
     write_state(state, epoch, corrupt=True)
     sys.exit(137)
+if os.environ.get("MOCK_FINAL_ONLY_ON_EPOCH") == str(epoch):
+    # Simulate: final LoRA written (valid ss_epoch=e), but state write interrupted/corrupt.
+    write_state(state, epoch, corrupt=True)
+    write_safetensors(out / f"{name}.safetensors", epoch)
+    sys.exit(137)
 write_state(state, epoch)
 write_safetensors(out / f"{name}.safetensors", epoch)
 '''
@@ -374,6 +379,35 @@ for line in Path(prompts).read_text(encoding="utf-8").splitlines():
         self.assertEqual(chk_state.stdout.strip(), "3")
         self.assertIn("restoring backup state epoch=2", (self.samples_root() / "pipeline.log").read_text())
         report = json.loads((self.samples_root() / "cartesian_report.json").read_text())
+        self.assertTrue(report["passed"], report["summary"])
+
+    def test_final_only_crash_does_not_skip_epoch(self):
+        # A valid FINAL_UNNUM checkpoint alone must NOT let a non-SKIP_TRAIN run skip an epoch:
+        # the state dir must also have advanced to epoch e, otherwise resume would dead-end later.
+        r = self.run_orchestrator(EPOCHS="2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.train_calls()), 2)
+
+        # Epoch 3: final LoRA epoch=3 is valid on disk, but state dir is corrupt (crash boundary).
+        r = self.run_orchestrator(EPOCHS="4", MOCK_FINAL_ONLY_ON_EPOCH="3")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(len(self.train_calls()), 3)
+        final = self.proj / "outputs/lora/mock_lora.safetensors"
+        chk_final = subprocess.run(
+            [PY, str(self.proj / "scripts/check_epoch_artifact.py"), "checkpoint", str(final), "--epoch", "3"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(chk_final.returncode, 0, chk_final.stderr)
+
+        # Rerun: must restore prev state(2), retrain epoch 3, then continue epoch 4.
+        r = self.run_orchestrator(EPOCHS="4")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = self.train_calls()
+        self.assertEqual(len(calls), 5, calls)
+        self.assertIn("max=3 resume=True", calls[3])
+        self.assertIn("max=4 resume=True", calls[4])
+        report = json.loads((self.samples_root() / "cartesian_report.json").read_text())
+        self.assertEqual(report["summary"]["expected_cells"], 18)  # 2 baseline + 4*(2*2)
         self.assertTrue(report["passed"], report["summary"])
 
     def test_lr_scheduler_guard(self):

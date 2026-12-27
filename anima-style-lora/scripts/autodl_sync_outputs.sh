@@ -39,12 +39,20 @@ if command -v rsync >/dev/null 2>&1; then
   rsync -a --partial \
     --exclude '*.part' \
     --exclude '*.tmp.*' \
+    --exclude '*.tmp' \
+    --exclude '*.old.*' \
+    --exclude '*.stale' \
+    --exclude '*.badstate.*' \
     --exclude '.run_epoch_comparison.lock' \
     "$SRC"/ "$DEST"/
 else
   tar -C "$SRC" \
     --exclude='*.part' \
     --exclude='*.tmp.*' \
+    --exclude='*.tmp' \
+    --exclude='*.old.*' \
+    --exclude='*.stale' \
+    --exclude='*.badstate.*' \
     --exclude='.run_epoch_comparison.lock' \
     -cf - . | tar -C "$DEST" -xf -
 fi

@@ -113,8 +113,9 @@ if ! "${PYTHON_BIN:-python}" "$PROJECT_DIR/scripts/check_epoch_artifact.py" chec
   exit 6
 fi
 if [[ "${SAVE_STATE:-0}" == "1" ]]; then
-  if ! "${PYTHON_BIN:-python}" "$PROJECT_DIR/scripts/check_epoch_artifact.py" state "$STATE_DIR_OUT" >/dev/null; then
-    echo "[train] ERROR: training state is invalid/incomplete after epoch $EXPECTED_EPOCH: $STATE_DIR_OUT" >&2
+  STATE_EPOCH_GOT="$("${PYTHON_BIN:-python}" "$PROJECT_DIR/scripts/check_epoch_artifact.py" state "$STATE_DIR_OUT" 2>/dev/null || true)"
+  if [[ "$STATE_EPOCH_GOT" != "$EXPECTED_EPOCH" ]]; then
+    echo "[train] ERROR: training state invalid/incomplete or epoch mismatch after epoch $EXPECTED_EPOCH (got=${STATE_EPOCH_GOT:-invalid}): $STATE_DIR_OUT" >&2
     # Do not let a stale FINAL_LORA make the orchestrator accept this epoch:
     # quarantine it so the next run retrains epoch $EXPECTED_EPOCH from the state backup.
     mv -f -- "$FINAL_LORA" "${FINAL_LORA}.badstate.$$" || true

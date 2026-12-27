@@ -57,6 +57,12 @@ on_exit() {
   local rc=$?
   trap - EXIT
   if [[ "$rc" -ne 0 ]]; then
+    # rc=6 means another orchestrator owns the lock (this process did not start training):
+    # never mirror or auto-shutdown a machine that may be training in the other process.
+    if [[ "$rc" -eq 6 ]]; then
+      echo "[autodl] rc=6: another run_epoch_comparison.sh owns the lock; skipping sync and auto-shutdown." >&2
+      exit "$rc"
+    fi
     echo "[autodl] ERROR: pipeline exited with rc=$rc. Local outputs remain at $PROJECT_DIR/outputs" >&2
     echo "[autodl] Check outputs/samples/pipeline.log; try to sync what exists before stopping." >&2
     if [[ "$SYNC_AFTER_EPOCH" == "1" && -d "$PROJECT_DIR/outputs" ]]; then

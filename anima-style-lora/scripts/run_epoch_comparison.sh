@@ -100,7 +100,8 @@ atomic_copy_checkpoint() {
 atomic_copy_state_dir() {
   local src="$1" dst="$2"
   local tmp="${dst}.tmp.$$" old="${dst}.old.$$"
-  rm -rf -- "$tmp" "$old"
+  # Remove temp/old dirs left by an earlier killed run (only one orchestrator can run).
+  rm -rf -- "${dst}.tmp."* "${dst}.old."* "$tmp" "$old"
   if ! cp -a -- "$src" "$tmp"; then
     rm -rf -- "$tmp"
     echo "[resume] ERROR: failed to copy state dir $src -> $tmp" >&2
@@ -123,6 +124,7 @@ atomic_copy_state_dir() {
     if [[ -e "$old" && ! -e "$dst" ]]; then
       mv -- "$old" "$dst" || true
     fi
+    rm -rf -- "$tmp"
     echo "[resume] ERROR: failed to install copied state dir: $dst" >&2
     return 1
   fi
@@ -158,7 +160,7 @@ for e in $(seq 1 "$EPOCHS"); do
 
   if checkpoint_ok "$ckpt" "$e"; then
     log "[resume] epoch $e: valid numbered checkpoint exists, skip training"
-  elif checkpoint_ok "$FINAL_UNNUM" "$e"; then
+  elif checkpoint_ok "$FINAL_UNNUM" "$e" && [[ "${SKIP_TRAIN:-0}" == "1" || "$(state_epoch "$STATE_DIR")" == "$e" ]]; then
     log "[resume] epoch $e: training already finished (unnumbered checkpoint epoch=$e), restoring numbered checkpoint"
     atomic_copy_checkpoint "$FINAL_UNNUM" "$ckpt"
     if ! checkpoint_ok "$ckpt" "$e"; then
