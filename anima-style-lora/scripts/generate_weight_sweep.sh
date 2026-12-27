@@ -7,7 +7,7 @@
 #   bash scripts/generate_weight_sweep.sh outputs/samples/epoch_01/weights <ckpt> 0.2 0.4 0.6 0.8 1.0 1.2
 # Environment:
 #   WEIGHT_SWEEP="0.2 0.4 0.6 0.8 1.0 1.2"  (used when weights are not passed on the CLI)
-#   WEIGHT_SWEEP_PROMPTS="<path>"            (default: configs/eval_weight_prompts.txt)
+#   WEIGHT_SWEEP_PROMPTS="<path>"            (default: configs/eval_prompts.txt, full Cartesian prompt table)
 #   WEIGHT_SWEEP_SKIP_EXISTING=1             (skip weight dirs that already contain PNGs)
 set -euo pipefail
 
@@ -26,7 +26,7 @@ else
   WEIGHTS="${WEIGHT_SWEEP:-0.2 0.4 0.6 0.8 1.0 1.2}"
 fi
 WEIGHTS="${WEIGHTS//,/ }"
-PROMPTS_FILE="${WEIGHT_SWEEP_PROMPTS:-$PROJECT_DIR/configs/eval_weight_prompts.txt}"
+PROMPTS_FILE="${WEIGHT_SWEEP_PROMPTS:-$PROJECT_DIR/configs/eval_prompts.txt}"
 
 if [[ ! -f "$LORA_WEIGHT" ]]; then
   echo "[weight-sweep] missing LoRA checkpoint: $LORA_WEIGHT" >&2

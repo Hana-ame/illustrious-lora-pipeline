@@ -1,7 +1,10 @@
-# Subset of eval_prompts.txt used for per-epoch LoRA multiplier sweeps.
-# 2 prompts x 2 seeds = 4 images per weight, keeping generation time reasonable.
-# Seeds match the first 4 images of epoch_00_baseline so make_weight_grid.py can sync the base row.
+# Legacy compatibility alias; canonical full prompt table is configs/eval_prompts.txt.
+# The 10-epoch Cartesian sweep uses all 8 prompt/seed lines for every weight (0.2..1.2).
 tsukiyo_style, 1girl, solo, upper body, long pink hair, blue eyes, white dress, soft pastel colors, cherry blossoms, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1101
 tsukiyo_style, 1girl, solo, upper body, long pink hair, blue eyes, white dress, soft pastel colors, cherry blossoms, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1102
 tsukiyo_style, 1girl, solo, school uniform, sitting by classroom window, afternoon sunlight, gentle smile, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1201
 tsukiyo_style, 1girl, solo, school uniform, sitting by classroom window, afternoon sunlight, gentle smile, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1202
+tsukiyo_style, 1girl, solo, cat ears, holding a cup, cozy cafe, warm lighting, soft colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1301
+tsukiyo_style, 1girl, solo, cat ears, holding a cup, cozy cafe, warm lighting, soft colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1302
+tsukiyo_style, 1girl, solo, summer festival, yukata, night sky, fireworks, soft pastel colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1401
+tsukiyo_style, 1girl, solo, summer festival, yukata, night sky, fireworks, soft pastel colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1402

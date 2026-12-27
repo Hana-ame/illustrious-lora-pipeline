@@ -167,13 +167,13 @@
   ```bash
   bash scripts/generate_anima_samples.sh outputs/samples/epoch_00_baseline
   ```
-- [ ] 一键逐 epoch 训练 + 对比（推荐主入口；产出 epoch 1–10 全部 LoRA checkpoint）：
+- [ ] 一键逐 epoch 训练 + 对比（推荐主入口；产出 epoch 1–10 全部 LoRA checkpoint 与全笛卡尔积评测图）：
   ```bash
   EPOCHS=10 bash scripts/run_epoch_comparison.sh
   ```
-  脚本会：epoch00 基线 → 逐 epoch 1…10 训练（`--save_state`/`--resume` + `--initial_epoch`）→ 每 epoch 权重扫描 + 1.0 全量参考 → 拼图 → 笛卡尔积检测。
+  脚本会：epoch00 基线 → 逐 epoch 1…10 训练（`--save_state`/`--resume` + `--initial_epoch`）→ 每个 epoch 生成 `6 权重 × 8 条 prompt/seed = 48 张`全组合图 → 拼图 → 笛卡尔积检测。
   - 每个 epoch 结束都会产出编号文件：`outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors` 到 `...-000010.safetensors`（`SNAPSHOT_EPOCH_CKPT=1` 把每轮最终的无编号 `<output_name>.safetensors` 复制成编号文件；之前 epoch 的编号文件不会被删除）。
-  - 若只想保存 checkpoint、不想每轮自动出图扫参，可临时只手动跑 `train_anima_lora.sh`（按上面“手动单 epoch / 续训”的变量逐轮执行）；主入口默认每轮顺带出图。
+  - 每 epoch 评测图为 `outputs/samples/epoch_XX/weights/w_0.20 → w_1.20/`，每个权重目录 8 张（`configs/eval_prompts.txt` 的 4 prompt × 2 seed），共 48 张/epoch；基线 `epoch_00_baseline/` 8 张，10 epoch 总计 `8 + 10×48 = 488` 张。
 - [ ] 如需手动单 epoch / 续训：
   ```bash
   INITIAL_EPOCH=1 MAX_TRAIN_EPOCHS=1 SNAPSHOT_EPOCH_CKPT=1 SAVE_STATE=1 SAVE_EVERY_N_EPOCHS=1 bash scripts/train_anima_lora.sh
@@ -186,38 +186,46 @@
 
 <a id="s6"></a>
 
-## 6. 出图与权重扫描阶段
+## 6. 出图与权重扫描阶段（10 epoch 全笛卡尔积）
+
+**方案定义**：固定 3 个因子做完整笛卡尔积（每个组合恰好 1 张图）：
+- `epoch`：01–10（另有 `epoch_00_baseline` 无 LoRA 基线，不参与权重因子，共 8 张）
+- `weight`：`0.2 0.4 0.6 0.8 1.0 1.2`（6 档）
+- `prompt/seed`：`configs/eval_prompts.txt` 全部 8 条（4 prompt × 2 seed：1101/1102/1201/1202/1301/1302/1401/1402）
+
+每 epoch：`6 × 8 = 48` 张；10 epoch：`480` 张；加基线：**总 488 张**。所有图固定 832×1216、30 步、guidance 4.5、flow_shift 5.0、负向提示词一致，跨 epoch/权重只变 LoRA 文件与 multiplier。
 
 - [ ] 确认评测提示词固定（同 prompt、同 seed、同分辨率、同采样参数；跨 epoch/权重不变）。
 - [ ] 单权重出图：
   ```bash
   bash scripts/generate_anima_samples.sh outputs/samples/test_w08 <checkpoint.safetensors> 0.8
   ```
-- [ ] 单 checkpoint 权重扫描（默认 0.2–1.2）：
+- [ ] 单 checkpoint 全笛卡尔积出图（6 权重 × 8 prompt/seed = 48 张，写入 `outputs/samples/epoch_XX/weights/w_XX/`）：
   ```bash
   bash scripts/generate_weight_sweep.sh outputs/samples/epoch_01/weights <checkpoint.safetensors>
   ```
-- [ ] 拼图：
+- [ ] 单 epoch 补全/重跑：只需删除该 epoch 下缺失的 `weights/w_XX/` 目录后重跑上面的权重扫描，`WEIGHT_SWEEP_SKIP_EXISTING=0` 会重新生成。
+- [ ] 拼图（成果图）：
   ```bash
   python scripts/make_weight_grid.py outputs/samples
   python scripts/make_epoch_grid.py outputs/samples
   ```
-  产出：`epoch_XX/epoch_XX_weight_sweep.jpg`、`epoch_00-05_compare.jpg`。
+  产出：每个 epoch 一张 `epoch_XX/epoch_XX_weight_sweep.jpg`（行=base + 6 权重，列=8 个 prompt/seed）；跨 epoch 一张 `outputs/samples/epoch_00-10_compare.jpg`（行=epoch 00 基线 + epoch 01–10，列=8 个 prompt/seed，取权重 1.00）。
 - [ ] 笛卡尔积检测（必须 PASS，否则重跑缺失组合）：
   ```bash
-  python scripts/check_sweep_cartesian.py outputs/samples
+  python scripts/check_sweep_cartesian.py outputs/samples --epochs 10
   ```
-  报告：`outputs/samples/cartesian_report.json`；缺失/重复/多出的 seed/目录均会报 FAIL。
+  报告：`outputs/samples/cartesian_report.json`；期望 `epochs=1..10 × weights(6) × prompts(8) + baseline(8) = 488 cells`，缺失、重复、多出的 seed/目录均会报 FAIL。
 
 <a id="s7"></a>
 
 ## 7. 验收与选型
 
-- [ ] 对比无 LoRA 基线 vs epoch 1–5：画风相似度、脸部/线稿、提示词遵循度、背景细节。
+- [ ] 对比无 LoRA 基线 vs epoch 1–10：画风相似度、脸部/线稿、提示词遵循度、背景细节。
 - [ ] 对比各权重：低权重是否没味道、1.0 是否自然、1.2 是否过曝/糊/崩坏；重点看手、眼睛、脸、身体比例。
 - [ ] 选出最像目标画师且不崩的 epoch + 权重（记录：epoch=__、weight=__）。
 - [ ] 固定权重再验证其他 prompt（换头发颜色/服装/场景）；必要时用 WAI-ANIMA1 做泛化对照。
-- [ ] 如仍欠拟合：保留现有 state，续训到 6–8 epoch；如过拟合：选更早 epoch 或更低权重。
+- [ ] 如仍欠拟合：保留现有 state，续训到 6–10 epoch；如过拟合：选更早 epoch 或更低权重。
 
 <a id="s7-5"></a>
 
@@ -237,7 +245,7 @@
 
 ## 8. 收尾与交付
 
-- [ ] 下载/备份选定 checkpoint 与样本图（样本约 100–200MB）；记录文件名与 SHA256。
+- [ ] 下载/备份选定 checkpoint 与样本图（488 张，约 0.8–1.2GB；只留选中的 epoch 样本可更小）；记录文件名与 SHA256。
 - [ ] 数据合规：原图/补充图加密保存；不要在公开仓库提交 `data/`、`models/`、`uploads/`；AutoDL 文件存储保持 < 20GB。
 - [ ] 关闭云端 GPU 实例（避免继续计费）；保留需要的 checkpoint/state。
 - [ ] 更新项目文档：本次选择、权重、seed、prompt 表版本、检测报告、耗时/费用。

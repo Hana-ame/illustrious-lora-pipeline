@@ -1,7 +1,7 @@
-# Fixed evaluation prompts for epoch 0-5 comparison.
+# Fixed full-prompt table for epoch 0-10 full Cartesian evaluation.
 # Format of anima_minimal_inference.py --from_file:
 #   prompt text --w WIDTH --h HEIGHT --d SEED --s STEPS --g GUIDANCE --fs FLOW_SHIFT --n NEGATIVE
-# Keep the prompt order and seeds unchanged across every epoch.
+# Keep the prompt order and seeds unchanged across every epoch and every LoRA weight.
 tsukiyo_style, 1girl, solo, upper body, long pink hair, blue eyes, white dress, soft pastel colors, cherry blossoms, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1101
 tsukiyo_style, 1girl, solo, upper body, long pink hair, blue eyes, white dress, soft pastel colors, cherry blossoms, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1102
 tsukiyo_style, 1girl, solo, school uniform, sitting by classroom window, afternoon sunlight, gentle smile, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1201

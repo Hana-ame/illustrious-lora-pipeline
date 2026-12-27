@@ -86,9 +86,9 @@
 - `data/00_raw_original/` 原图保留不动；`data/01_dataset/` 是训练用规范化副本（去重/跳过损坏/过小图，详见 `_dataset_stats.json`）。
 - 本机（Windows）仅完成数据/模型准备，未在本地跑训练；本地验证脚本：`python scripts/verify_assets.py --skip-hash`。
 
-## Epoch 0–10 对比实验流程
+## Epoch 0–10 对比实验流程（全笛卡尔积）
 
-固定评测提示词在 `configs/eval_prompts.txt`（4 个 prompt × 2 个 seed，832×1216，30 步，guidance 4.5，flow_shift 5.0），每次都用同一套 prompt/seed 生成，便于对比无 LoRA（epoch 00）与 epoch 1–10 的差异。
+固定评测提示词在 `configs/eval_prompts.txt`（4 个 prompt × 2 个 seed = 8 条 prompt/seed，832×1216，30 步，guidance 4.5，flow_shift 5.0），每次都用同一套 prompt/seed 生成，便于对比无 LoRA（epoch 00）与 epoch 1–10 的差异。
 
 ```bash
 # 在云端项目根目录、已装好 sd-scripts 依赖后执行；输出 epoch 1–10 的
@@ -96,15 +96,17 @@
 EPOCHS=10 bash scripts/run_epoch_comparison.sh
 ```
 
-脚本会自动化：先生成 epoch 00（无 LoRA 基线）→ 第 1 个 epoch 训练完成后生成 epoch_01 → 用 `--save_state`/`--resume` 续训第 2…10 个 epoch，每完成一个 epoch 立刻生成该 epoch 的样本 → 输出拼图 `outputs/samples/epoch_00-05_compare.jpg`（文件名固定，但包含实际存在的全部 epoch 行）。
+脚本会自动化：先生成 epoch 00（无 LoRA 基线，8 张）→ 第 1 个 epoch 训练完成后生成 epoch_01 的 48 张全组合图 → 用 `--save_state`/`--resume` 续训第 2…10 个 epoch，每完成一个 epoch 立刻生成该 epoch 的 48 张全组合图 → 输出拼图 `outputs/samples/epoch_00-10_compare.jpg`。
+
+**10 epoch 全笛卡尔积方案**：`epoch(1–10) × weight(0.2/0.4/0.6/0.8/1.0/1.2) × prompt/seed(8 条)` = 每个 epoch `48` 张、10 个 epoch `480` 张；加上 `epoch_00_baseline` 的 8 张基线，**总计 488 张**。每个组合恰好一张图：
+
+- `outputs/samples/epoch_00_baseline/`：无 LoRA 基线，8 张（8 条 prompt/seed）
+- `outputs/samples/epoch_XX/weights/w_0.20/` … `w_1.20/`：每个权重目录 8 张（全 8 条 prompt/seed），每个 epoch 共 6×8=48 张
+- `outputs/samples/epoch_XX/epoch_XX_weight_sweep.jpg`：该 epoch 权重对比拼图（7 行=base + 6 权重 × 8 列=8 个 prompt/seed）
+- `outputs/samples/epoch_00-10_compare.jpg`：跨 epoch 对比拼图（11 行=base + epoch1–10 × 8 列，统一取权重 1.00）
+- `outputs/samples/cartesian_report.json`：488 个格子的完整性检测报告
 
 主轴完成后，可选超参探索（学习率、LoRA dim/alpha、调度器、caption dropout）见 `FROM_SCRATCH.md` 第 7.5 节。
-
-每个 epoch 还会自动做一次 **LoRA 权重扫描**（默认 `0.2 0.4 0.6 0.8 1.0 1.2`，使用 `configs/eval_weight_prompts.txt` 的 2 个 prompt × 2 个 seed），输出到：
-
-- `outputs/samples/epoch_XX/weights/w_0.20/` … `w_1.20/`：各权重生成的 4 张图
-- `outputs/samples/epoch_XX/full_w_1.00/`：权重 1.0 的完整 8 张评测图（用于 epoch 间对比）
-- `outputs/samples/epoch_XX/epoch_XX_weight_sweep.jpg`：该 epoch 的权重对比拼图（含无 LoRA 基线行）
 
 单独运行权重扫描：
 
@@ -121,7 +123,7 @@ python scripts/make_weight_grid.py outputs/samples
 python scripts/check_sweep_cartesian.py outputs/samples
 ```
 
-`check_sweep_cartesian.py` 会按 active 配置检查完整笛卡尔积：`epoch_00_baseline` 对应 `eval_prompts.txt` 的全部 seed；每个 `epoch_XX/weights/w_XX` 对应 `eval_weight_prompts.txt` 的全部 seed；每个 `epoch_XX/full_w_1.00` 对应全部 seed。缺失、重复、多余图片/目录、无法解析 seed 的文件都会报 FAIL，并写 `outputs/samples/cartesian_report.json`；`run_epoch_comparison.sh` 末尾也会自动跑一次。
+`check_sweep_cartesian.py` 会按 active 配置检查完整笛卡尔积：`epoch_00_baseline` 对应 `eval_prompts.txt` 全部 8 个 seed；每个 `epoch_XX/weights/w_XX` 都对应 `eval_prompts.txt` 全部 8 个 seed（6 个权重全查）；10 epoch 共 488 格。缺失、重复、多余图片/目录、无法解析 seed 的文件都会报 FAIL，并写 `outputs/samples/cartesian_report.json`；`run_epoch_comparison.sh` 末尾也会自动跑一次。
 
 也可以单独运行：
 
@@ -131,12 +133,12 @@ bash scripts/generate_anima_samples.sh outputs/samples/epoch_00_baseline
 INITIAL_EPOCH=1 MAX_TRAIN_EPOCHS=1 SNAPSHOT_EPOCH_CKPT=1 SAVE_EVERY_N_EPOCHS=1 SAVE_STATE=1 bash scripts/train_anima_lora.sh
 # 续训下一个 epoch（必须用 RESUME 状态目录，不能只加载 LoRA 权重）：
 RESUME="$PWD/outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-state" INITIAL_EPOCH=2 MAX_TRAIN_EPOCHS=2 SNAPSHOT_EPOCH_CKPT=1 SAVE_EVERY_N_EPOCHS=1 SAVE_STATE=1 bash scripts/train_anima_lora.sh
-bash scripts/generate_anima_samples.sh outputs/samples/epoch_01/full_w_1.00 outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors 1.0
+bash scripts/generate_anima_samples.sh outputs/samples/epoch_01/weights/w_1.00 outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors 1.0
 ```
 
 逐 epoch 续训时，`RESUME` 指向的 `*-state` 目录恢复 model / optimizer / LR scheduler / Python、torch、CUDA、numpy RNG 状态；`INITIAL_EPOCH` 指定本次训练的 epoch 序号（1-based），`SNAPSHOT_EPOCH_CKPT=1` 会生成该 epoch 的 `*-00000e.safetensors`。只把上一轮 LoRA 权重作为 `--network_weights` 继续训练不等价，因为优化器动量、LR 调度器和随机状态会重置。
 
-样本目录很小（默认 5 epoch：基线 8 张 + 每 epoch 权重扫描 24 张 + 完整权重 1.0 参考 8 张 = 168 张，约 100–200 MB），下载到本地后可直接删除云端 `outputs/samples/` 临时目录；模型检查点和训练 state 保留在云端，方便继续加 epoch。
+样本目录：10 epoch 全笛卡尔积共 488 张，约 0.8–1.2 GB，下载到本地后可直接删除云端 `outputs/samples/` 临时目录；模型检查点和训练 state 保留在云端，方便继续加 epoch。
 
 ## Pixiv 补充数据（LUKS 镜像）
 

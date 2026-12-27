@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Baseline + one-epoch-at-a-time training + fixed-prompt sample generation.
-# Each epoch also generates a LoRA multiplier sweep (default 0.2..1.2) for a 4-image subset.
+# Baseline + one-epoch-at-a-time training + fixed-prompt full Cartesian sample generation.
+# Each epoch generates every LoRA weight x every eval_prompts.txt prompt/seed (6 x 8 = 48 images).
 # Intended to run on the rented GPU machine from the project root:
 #   bash scripts/run_epoch_comparison.sh
 # Outputs:
-#   outputs/samples/epoch_00_baseline
-#   outputs/samples/epoch_01/weights/w_0.20 ... epoch_01/full_w_1.00 ...
+#   outputs/samples/epoch_00_baseline/             (8 images, no LoRA)
+#   outputs/samples/epoch_01/weights/w_0.20/ ... w_1.20/  (8 images per weight, 48 per epoch)
 #   outputs/samples/epoch_01/epoch_01_weight_sweep.jpg
-#   outputs/samples/epoch_00-05_compare.jpg
+#   outputs/samples/epoch_00-10_compare.jpg
 #   outputs/samples/cartesian_report.json (full epoch x weight x prompt/seed audit)
 # Environment:
 #   EPOCHS=10 (default), SKIP_BASELINE=0, SKIP_TRAIN=0
@@ -56,12 +56,8 @@ if [[ "${SKIP_TRAIN:-0}" != "1" ]]; then
       echo "[orchestrate] expected checkpoint not found: $ckpt" >&2
       exit 5
     fi
-    echo "[orchestrate] generating weight sweep for $(basename "$ckpt")"
+    echo "[orchestrate] generating full Cartesian grid (weights x prompts) for $(basename "$ckpt")"
     bash "$PROJECT_DIR/scripts/generate_weight_sweep.sh" "$epoch_dir/weights" "$ckpt"
-    REF_WEIGHT="${REFERENCE_LORA_MULTIPLIER:-1.0}"
-    REF_LABEL="$(printf '%.2f' "$REF_WEIGHT")"
-    echo "[orchestrate] generating full-prompt reference samples (weight=$REF_LABEL)"
-    bash "$PROJECT_DIR/scripts/generate_anima_samples.sh" "$epoch_dir/full_w_${REF_LABEL}" "$ckpt" "$REF_WEIGHT"
     sync || true
   done
 fi
@@ -72,10 +68,8 @@ if command -v python >/dev/null 2>&1; then
   CHECK_ARGS=(
     "$SAMPLES_ROOT"
     --prompts "$PROJECT_DIR/configs/eval_prompts.txt"
-    --sweep-prompts "$PROJECT_DIR/configs/eval_weight_prompts.txt"
     --weights "$WEIGHT_SWEEP"
     --epochs "$EPOCHS"
-    --reference-weight "${REFERENCE_LORA_MULTIPLIER:-1.0}"
   )
   if [[ "${SKIP_BASELINE:-0}" == "1" ]]; then
     CHECK_ARGS+=(--skip-baseline)
