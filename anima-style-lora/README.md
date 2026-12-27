@@ -105,6 +105,17 @@ EPOCHS=10 bash scripts/run_epoch_comparison.sh
 - `outputs/samples/epoch_XX/epoch_XX_weight_sweep.jpg`：该 epoch 权重对比拼图（7 行=base + 6 权重 × 8 列=8 个 prompt/seed）
 - `outputs/samples/epoch_00-10_compare.jpg`：跨 epoch 对比拼图（11 行=base + epoch1–10 × 8 列，统一取权重 1.00）
 - `outputs/samples/cartesian_report.json`：488 个格子的完整性检测报告
+- `outputs/samples/pipeline.log`：带时间戳的启动/续跑/epoch 阶段日志，用于查看中断停在哪一步
+
+### 中断复原（断点续跑）
+
+SSH 断开、Ctrl-C 或机器重启后，**直接重新执行 `EPOCHS=10 bash scripts/run_epoch_comparison.sh` 即可**，不要删除 `outputs/tsukiyo_style_lora/*-state`、`*-state.prev` 或已经生成的编号 checkpoint。脚本会自动：
+
+- 校验编号 checkpoint（safetensors 头/数据长度 + `ss_epoch` 匹配）→ 通过就跳过该 epoch 训练；
+- 训练中断在 epoch 1 → 从头重跑；中断在 epoch e≥2 → 校验 `*-state/train_state.json` 的 `current_epoch == e-1` 后 `--resume` 继续；state 写入中断时回退到 `*-state.prev` 备份；
+- 训练完成但编号快照缺失 → 用无编号 `<output_name>.safetensors`（校验 `ss_epoch == e`）原子补回；
+- 样本目录中 8 个 seed 完整 → 跳过；不完整 → 清空该目录后重生成，避免重复 seed；
+- 末尾重建拼图和 488 格笛卡尔积报告；`outputs/.run_epoch_comparison.lock` 防止两个主入口同时跑。
 
 主轴完成后，可选超参探索（学习率、LoRA dim/alpha、调度器、caption dropout）见 `FROM_SCRATCH.md` 第 7.5 节。
 

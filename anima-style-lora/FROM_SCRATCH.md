@@ -174,6 +174,13 @@
   脚本会：epoch00 基线 → 逐 epoch 1…10 训练（`--save_state`/`--resume` + `--initial_epoch`）→ 每个 epoch 生成 `6 权重 × 8 条 prompt/seed = 48 张`全组合图 → 拼图 → 笛卡尔积检测。
   - 每个 epoch 结束都会产出编号文件：`outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors` 到 `...-000010.safetensors`（`SNAPSHOT_EPOCH_CKPT=1` 把每轮最终的无编号 `<output_name>.safetensors` 复制成编号文件；之前 epoch 的编号文件不会被删除）。
   - 每 epoch 评测图为 `outputs/samples/epoch_XX/weights/w_0.20 → w_1.20/`，每个权重目录 8 张（`configs/eval_prompts.txt` 的 4 prompt × 2 seed），共 48 张/epoch；基线 `epoch_00_baseline/` 8 张，10 epoch 总计 `8 + 10×48 = 488` 张。
+- [ ] 中断复原（SSH 断开 / Ctrl-C / 机器重启后）：直接重新执行同一条命令 `EPOCHS=10 bash scripts/run_epoch_comparison.sh`，不要删 `outputs/tsukiyo_style_lora/*-state`、`*-state.prev` 与已有 checkpoint；脚本自动：
+  - 编号 checkpoint 存在且 safetensors 头/tensor 长度与 `ss_epoch` 均校验通过 → 跳过该 epoch 训练；
+  - 训练中断的当前 epoch：`epoch 1` 从头重跑；`epoch >=2` 校验 `*-state/train_state.json` 的 `current_epoch == e-1` 后 `--resume` 续训；若 state 写入中断/损坏，自动回退到 `*-state.prev` 备份并重试当前 epoch；
+  - 训练已完成但编号快照缺失：从无编号 `<output_name>.safetensors`（校验 `ss_epoch == e`）原子补回编号文件；
+  - 基线/权重样本目录：8 个 seed 完整则跳过；不完整目录先清空再重生成，避免重复 seed 文件；
+  - 末尾自动重建 `epoch_XX_weight_sweep.jpg`、`epoch_00-10_compare.jpg` 与 488 格 `cartesian_report.json`；
+  - 并发运行由 `outputs/.run_epoch_comparison.lock` 阻止；现场日志写入 `outputs/samples/pipeline.log`（带时间戳，显示逐 epoch 停在哪一步）。
 - [ ] 如需手动单 epoch / 续训：
   ```bash
   INITIAL_EPOCH=1 MAX_TRAIN_EPOCHS=1 SNAPSHOT_EPOCH_CKPT=1 SAVE_STATE=1 SAVE_EVERY_N_EPOCHS=1 bash scripts/train_anima_lora.sh
@@ -258,6 +265,6 @@
 - [ ] 必须 `bf16`；fp16 会 NaN；不要开 `--fp8_base`。
 - [ ] 用 `anima_train_network.py` + `networks.lora_anima`，不是 SDXL 训练脚本。
 - [ ] `caption_dropout_rate` 改过要重做缓存/重启训练；`cache_text_encoder_outputs` 与 `shuffle_caption` 等互斥，保持 `shuffle_caption=false`。
-- [ ] `run_epoch_comparison.sh` 会逐 epoch 停训续训，日志/state 不要删；中断后从最近 state 继续。
+- [ ] `run_epoch_comparison.sh` 会逐 epoch 停训续训，日志/state 不要删；中断后直接重跑同一命令即可续跑（详见第 5 节），不要删除 `*-state` / `*-state.prev`；进度看 `outputs/samples/pipeline.log`。
 - [ ] 文件名必须保留 `<timeflag>_<seed>.png` 格式，否则笛卡尔积检测器会报 `unparsed`。
 - [ ] 数据集和模型文件不进 git（`upload_staging/` 也不要提交）；代码改动前先在 `messages/` 写声明。

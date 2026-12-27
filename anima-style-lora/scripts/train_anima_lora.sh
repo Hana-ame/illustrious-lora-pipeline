@@ -101,12 +101,29 @@ echo "[train] launching: accelerate launch --num_processes 1 --num_machines 1 --
 PYTHONUNBUFFERED=1 accelerate launch --num_processes 1 --num_machines 1 --num_cpu_threads_per_process 1 \
   "$TRAIN_SCRIPT" "${ARGS[@]}"
 FINAL_LORA="$OUTPUT_DIR/${OUTPUT_NAME}.safetensors"
+EXPECTED_EPOCH="${INITIAL_EPOCH:-$MAX_TRAIN_EPOCHS}"
+if [[ ! -f "$FINAL_LORA" ]]; then
+  echo "[train] ERROR: final LoRA not found after training: $FINAL_LORA" >&2
+  exit 5
+fi
+if ! "${PYTHON_BIN:-python}" "$PROJECT_DIR/scripts/check_epoch_artifact.py" checkpoint "$FINAL_LORA" --epoch "$EXPECTED_EPOCH"; then
+  echo "[train] ERROR: final LoRA is invalid or epoch mismatch: $FINAL_LORA (expected epoch $EXPECTED_EPOCH)" >&2
+  exit 6
+fi
 echo "[train] finished. LoRA: $FINAL_LORA"
 # sd-scripts does not save a numbered checkpoint for the final epoch (only the
-# unsuffixed last checkpoint); snapshot it so epoch-by-epoch callers can find it.
+# unsuffixed last checkpoint); snapshot it atomically so resume can find it.
 if [[ "${SNAPSHOT_EPOCH_CKPT:-0}" == "1" && -f "$FINAL_LORA" ]]; then
-  EPOCH_NUM="${INITIAL_EPOCH:-$MAX_TRAIN_EPOCHS}"
+  EPOCH_NUM="$EXPECTED_EPOCH"
   EPOCH_CKPT="$OUTPUT_DIR/$(printf '%s-%06d.safetensors' "$OUTPUT_NAME" "$EPOCH_NUM")"
-  cp -f -- "$FINAL_LORA" "$EPOCH_CKPT"
+  TMP_CKPT="$OUTPUT_DIR/.$(printf '%s-%06d.safetensors' "$OUTPUT_NAME" "$EPOCH_NUM").tmp.$$"
+  cp -f -- "$FINAL_LORA" "$TMP_CKPT"
+  mv -f -- "$TMP_CKPT" "$EPOCH_CKPT"
+  sync "$EPOCH_CKPT" 2>/dev/null || sync || true
+  if ! "${PYTHON_BIN:-python}" "$PROJECT_DIR/scripts/check_epoch_artifact.py" checkpoint "$EPOCH_CKPT" --epoch "$EPOCH_NUM"; then
+    echo "[train] ERROR: snapshot validation failed: $EPOCH_CKPT" >&2
+    rm -f -- "$EPOCH_CKPT"
+    exit 7
+  fi
   echo "[train] epoch snapshot: $EPOCH_CKPT"
 fi
