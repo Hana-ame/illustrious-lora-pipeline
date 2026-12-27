@@ -1,0 +1,10 @@
+trigger: tsukiyo_style
+dataset images: 435 / expected 435 (raw files 435)
+extensions: {'.png': 144, '.jpg': 291}
+orientations: {'portrait': 346, 'landscape': 51, 'square': 38}
+resolution range: 407–4909 x 403–6608; min side 403px; max side 6608px
+exact duplicates skipped: 0; skipped: 0; missing raw indices: 0
+training config: resolution 1024, batch 1, epochs 5, subset repeats 1 -> 2175 optimizer steps
+dataset.toml: E:\knowledge-base\projects\anima-style-lora\data\training\dataset.toml
+image_dir: data/01_dataset (relative to project root E:\knowledge-base\projects\anima-style-lora)
+captions: run `python scripts/tag_wd14.py` then check _tag_report.csv; each image needs a same-stem .txt ending with trigger if absent

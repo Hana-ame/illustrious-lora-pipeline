@@ -1,0 +1,12 @@
+# Fixed evaluation prompts for epoch 0-5 comparison.
+# Format of anima_minimal_inference.py --from_file:
+#   prompt text --w WIDTH --h HEIGHT --d SEED --s STEPS --g GUIDANCE --fs FLOW_SHIFT --n NEGATIVE
+# Keep the prompt order and seeds unchanged across every epoch.
+tsukiyo_style, 1girl, solo, upper body, long pink hair, blue eyes, white dress, soft pastel colors, cherry blossoms, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1101
+tsukiyo_style, 1girl, solo, upper body, long pink hair, blue eyes, white dress, soft pastel colors, cherry blossoms, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1102
+tsukiyo_style, 1girl, solo, school uniform, sitting by classroom window, afternoon sunlight, gentle smile, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1201
+tsukiyo_style, 1girl, solo, school uniform, sitting by classroom window, afternoon sunlight, gentle smile, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1202
+tsukiyo_style, 1girl, solo, cat ears, holding a cup, cozy cafe, warm lighting, soft colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1301
+tsukiyo_style, 1girl, solo, cat ears, holding a cup, cozy cafe, warm lighting, soft colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1302
+tsukiyo_style, 1girl, solo, summer festival, yukata, night sky, fireworks, soft pastel colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1401
+tsukiyo_style, 1girl, solo, summer festival, yukata, night sky, fireworks, soft pastel colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1402

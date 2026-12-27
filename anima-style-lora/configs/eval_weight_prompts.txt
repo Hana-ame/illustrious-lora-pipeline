@@ -1,0 +1,7 @@
+# Subset of eval_prompts.txt used for per-epoch LoRA multiplier sweeps.
+# 2 prompts x 2 seeds = 4 images per weight, keeping generation time reasonable.
+# Seeds match the first 4 images of epoch_00_baseline so make_weight_grid.py can sync the base row.
+tsukiyo_style, 1girl, solo, upper body, long pink hair, blue eyes, white dress, soft pastel colors, cherry blossoms, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1101
+tsukiyo_style, 1girl, solo, upper body, long pink hair, blue eyes, white dress, soft pastel colors, cherry blossoms, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1102
+tsukiyo_style, 1girl, solo, school uniform, sitting by classroom window, afternoon sunlight, gentle smile, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1201
+tsukiyo_style, 1girl, solo, school uniform, sitting by classroom window, afternoon sunlight, gentle smile, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1202
