@@ -86,6 +86,30 @@
 - `data/00_raw_original/` 原图保留不动；`data/01_dataset/` 是训练用规范化副本（去重/跳过损坏/过小图，详见 `_dataset_stats.json`）。
 - 本机（Windows）仅完成数据/模型准备，未在本地跑训练；本地验证脚本：`python scripts/verify_assets.py --skip-hash`。
 
+## Epoch 0–5 对比实验流程
+
+固定评测提示词在 `configs/eval_prompts.txt`（4 个 prompt × 2 个 seed，832×1216，30 步，guidance 4.5，flow_shift 5.0），每次都用同一套 prompt/seed 生成，便于对比无 LoRA（epoch 00）与 epoch 1–5 的差异。
+
+```bash
+# 在云端项目根目录、已装好 sd-scripts 依赖后执行
+bash scripts/run_epoch_comparison.sh
+```
+
+脚本会自动化：先生成 epoch 00（无 LoRA 基线）→ 第 1 个 epoch 训练完成后生成 epoch_01 → 用 `--save_state`/`--resume` 续训第 2…5 个 epoch，每完成一个 epoch 立刻生成该 epoch 的样本（`outputs/samples/epoch_XX/`）→ 输出拼图 `outputs/samples/epoch_00-05_compare.jpg`。
+
+也可以单独运行：
+
+```bash
+bash scripts/generate_anima_samples.sh outputs/samples/epoch_00_baseline
+# 单个 epoch 训练：
+MAX_TRAIN_EPOCHS=1 SAVE_EVERY_N_EPOCHS=1 SAVE_STATE=1 bash scripts/train_anima_lora.sh
+# 续训下一个 epoch：
+RESUME="$PWD/outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-state" MAX_TRAIN_EPOCHS=2 SAVE_EVERY_N_EPOCHS=1 SAVE_STATE=1 bash scripts/train_anima_lora.sh
+bash scripts/generate_anima_samples.sh outputs/samples/epoch_01 outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors
+```
+
+样本目录很小（48 张图约几十 MB），下载到本地后可直接删除云端 `outputs/samples/` 临时目录；模型检查点和训练 state 保留在云端，方便继续加 epoch。
+
 ## 参考
 
 - sd-scripts Anima 训练官方文档：`docs/anima_train_network.md`（原链接 `https://github.com/kohya-ss/sd-scripts/blob/main/docs/anima_train_network.md`）
