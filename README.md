@@ -2,6 +2,11 @@
 
 GitHub: https://github.com/Hana-ame/illustrious-lora-pipeline
 
+## 仓库内容
+
+- **本目录**：Illustrious-XL v2.0 角色 LoRA 自动流水线（`WORKFLOW.md`、`OPTIMIZATIONS.md`、`run_pipeline.sh`）。
+- **`anima-style-lora/`**：Anima 2B Tsukiyo 画风 LoRA 项目，见 [anima-style-lora/README.md](anima-style-lora/README.md) 和从零 TODO 清单 [anima-style-lora/FROM_SCRATCH.md](anima-style-lora/FROM_SCRATCH.md)。
+
 把《AI DRAW WORKFLOW BLUEPRINT · 角色 LoRA 炼成全流程指南》（kfmax tid=1088615 第 9 图；Illustrious-XL v2.0 + sd-scripts + Prodigy）做成一条**放素材就自动跑、可开机自启、断了能续跑**的流水线。
 
 - 运行环境：Linux + **NVIDIA GPU（仅 CUDA，不支持 AMD/ROCm、CPU、Apple）**，≥16GB 显存、Ampere 及以上（30/40/50 系或 A 系；V100/T4/20 系不支持 bf16，install.sh/check_env 会直接拒绝）；推荐 AutoDL 的 **3090 24G（¥1.32/h，性价比首选）/ 4090 24G（¥1.88/h，快一点）**，5090 32G 需 cu128（¥2.78/h）；A4000 16G 是底线但易 OOM

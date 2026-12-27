@@ -28,7 +28,7 @@
 ## 0. 筹备阶段
 
 - [ ] 确认目标与边界：Anima 2B 画师风格 LoRA；数据/模型仅自用，不再分发原图；R18 发布只走 `civitai.red`。
-- [ ] 准备仓库：`E:\knowledge-base\projects\anima-style-lora`（或 clone/拷贝同结构目录）。
+- [ ] 准备仓库：`E:\knowledge-base\projects\illustrious-lora-pipeline\anima-style-lora`（或 clone 本仓库后进入 `anima-style-lora/` 目录）。
 - [ ] 准备账号与额度：租卡平台账号（AutoDL / Featurize）、余额；AutoDL 文件存储确认总占用 < 20GB 免费额度。
 - [ ] 选卡：优先 **vGPU-32GB（¥1.66/h）**；省钱/稳妥备选 **A4000 16GB（¥1/h）**；镜像要求 PyTorch ≥2.5 + CUDA 12 + Python 3.12 + 支持 bf16。
 - [ ] 准备 SSH：本机/WSL（如用 137.1 也加上）公钥配置到平台。
