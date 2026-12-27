@@ -111,6 +111,17 @@
   ```bash
   bash scripts/make_luks_vault.sh data/pixiv_8968_originals upload_staging/tsukiyo_pixiv_supplement_luks.img 128 data/.state/encrypted_archive_password.txt
   ```
+- [ ] **下次在云服务器 / NVMe 上打开 LUKS 镜像（性能优化方案）**：解锁加 `--perf-no_read_workqueue --perf-no_write_workqueue`，挂载加 `-o noatime`：
+  ```bash
+  printf '%s' "$(cat data/.state/encrypted_archive_password.txt)" | sudo cryptsetup open \
+    --perf-no_read_workqueue --perf-no_write_workqueue \
+    --key-file - upload_staging/tsukiyo_pixiv_supplement_luks.img tsukiyo_pixiv
+  sudo mkdir -p /mnt/tsukiyo_pixiv
+  sudo mount -o noatime /dev/mapper/tsukiyo_pixiv /mnt/tsukiyo_pixiv
+  sudo cryptsetup status tsukiyo_pixiv   # 应看到 flags: no_read_workqueue no_write_workqueue
+  ```
+  - 预期损耗：AES-NI 硬件加速下，大文件顺序读写约 **5%~10%**；大量小文件随机读写约 **15%~30%**（镜像套在宿主机文件系统 + Loop I/O 调度）；稀疏镜像首次写入略慢，写过之后恢复正常。
+  - 用完关闭：`sudo umount /mnt/tsukiyo_pixiv && sudo cryptsetup close tsukiyo_pixiv`。
 - [ ] 若要把补充图并入训练：导出/解包到 `data/01_dataset/`（含同名 `.txt`），重新跑 `verify_assets.py` 和 `prepare_dataset.py`，确认数量与配置后再训练。
 
 <a id="s3"></a>
