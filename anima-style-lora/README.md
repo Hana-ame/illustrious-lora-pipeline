@@ -137,15 +137,15 @@ bash scripts/generate_anima_samples.sh outputs/samples/epoch_01/full_w_1.00 outp
 
 Pixiv 用户 8968（月夜）公开作品原图作为补充数据，不混入现有 435 张 `data/00_raw_original/`，单独封装在：
 
-- `upload_staging/tsukiyo_pixiv_supplement_luks.img`：128MB LUKS2 + ext4 镜像，含 26 张原图（68,633,070 bytes）+ 26 个 WD14 caption `.txt`（同 stem，格式 `tsukiyo_style, tag, ...`）+ `_tag_report.csv` / `_tag_freq.txt` + `manifest.json` + `README.txt`；密码与 `data/.state/encrypted_archive_password.txt` 相同；SHA256 `1814e943aca3c2a67f3157f0a01ad5c4e0a0868c331e1167e6a4dc2ec9e141dd`；已上传到 AutoDL 文件存储根目录（134,217,728 bytes）。
+- `upload_staging/tsukiyo_pixiv_supplement_luks.img`：128MB LUKS2 + ext4 镜像，含 27 张原图（72,890,198 bytes）+ 27 个 WD14 caption `.txt`（同 stem，格式 `tsukiyo_style, tag, ...`）+ `_tag_report.csv` / `_tag_freq.txt` + `manifest.json` + `README.txt`；密码与 `data/.state/encrypted_archive_password.txt` 相同；SHA256 `68c7a6825b1e558df7d92ba7d369ea9caf9fa4b41744fd901d086b504782e5b8`；已上传到 AutoDL 文件存储根目录（134,217,728 bytes）。
 - `data/.state/pixiv_8968_manifest.json`：元数据/下载清单（标题、Pixiv 原始日文标签、原图 URL、镜像 URL、尺寸、SHA256、每页 caption 文件名与 WD14 标签）。
-- Pixiv 补充图标注：`python scripts/tag_wd14.py --dir <挂载/导出目录> --prefix pixiv_ --trigger tsukiyo_style`（WD14 EVA02-Large v3 ONNX CPU，阈值 0.35，最多 40 个 general tag，丢弃 character/rating）；26 张图约 75s，top tags 为 `1girlx24, looking at viewerx23, blushx23, solox23, white backgroundx21, long hairx21`。原有 435 张数据集 caption 未改动。
+- Pixiv 补充图标注：`python scripts/tag_wd14.py --dir <挂载/导出目录> --prefix pixiv_ --trigger tsukiyo_style`（WD14 EVA02-Large v3 ONNX CPU，阈值 0.35，最多 40 个 general tag，丢弃 character/rating）；首次 26 张约 75s，2026-12-28 登录后新增 1 张约 3s；27 张 top tags 为 `1girlx25, blushx24, solox24, looking at viewerx24, long hairx22, very long hairx21`。原有 435 张数据集 caption 未改动。
 - 下载脚本：`scripts/download_pixiv_originals.mjs`（通过本机 Edge CDP 9413 的现有 Pixiv tab 取链接，走 `https://pximg.moonchan.xyz` + 原路径镜像下载；无代理直连）。
 - 封装脚本：`scripts/make_luks_vault.sh <src_dir> <vault_img> <size_mb> <password_file>`。
 
 打开（WSL，需要 sudo）：`printf '%s' "$(cat data/.state/encrypted_archive_password.txt)" | sudo cryptsetup open --key-file - upload_staging/tsukiyo_pixiv_supplement_luks.img tsukiyo_pixiv && sudo mkdir -p /mnt/tsukiyo_pixiv && sudo mount /dev/mapper/tsukiyo_pixiv /mnt/tsukiyo_pixiv`；用完 `sudo umount /mnt/tsukiyo_pixiv && sudo cryptsetup close tsukiyo_pixiv`。
 
-注意：下载时 Pixiv 现有 tab 处于未登录状态，`profile/all` 只返回 26 个公开可见作品；页面提示“Some works are not being displayed. Please log in”的登录/R18 隐藏作品没有下载。登录该 tab 后可重跑脚本补齐。
+注意：2026-12-28 Pixiv 已登录后重新枚举，`profile/all` 返回 27 个公开作品（原 26 个 + 新可见作品 `88439348`「☘」，xRestrict=0），已全部下载并打标；如后续仍有登录/R18 隐藏作品差异，可重跑 `node scripts/download_pixiv_originals.mjs` 补齐（会跳过已有文件）。
 
 ## 参考
 
