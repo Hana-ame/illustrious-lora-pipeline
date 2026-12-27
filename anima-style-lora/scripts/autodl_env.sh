@@ -27,6 +27,22 @@ autodl_free_gb() {
   df -Pk -- "$path" 2>/dev/null | awk 'NR==2 { printf "%.1f", $4 / 1024 / 1024 }'
 }
 
+# True only when the file-storage directory exists AND (on real AutoDL) is an actual
+# mount point. A failed network mount can leave an empty /root/autodl-fs directory on
+# the 30GB system disk; -d alone would accept it and write backups there.
+# AUTODL_ALLOW_NON_LOCAL=1 keeps directory-only behavior for local/WSL tests.
+autodl_fs_mounted() {
+  local dir="${1:-$AUTODL_FS_DIR}"
+  [[ -d "$dir" ]] || return 1
+  if [[ "${AUTODL_ALLOW_NON_LOCAL:-0}" == "1" ]]; then
+    return 0
+  fi
+  if command -v mountpoint >/dev/null 2>&1; then
+    mountpoint -q -- "$dir" || return 1
+  fi
+  return 0
+}
+
 autodl_assert_local_project() {
   local project_dir="$1"
   local real local_real fs_real

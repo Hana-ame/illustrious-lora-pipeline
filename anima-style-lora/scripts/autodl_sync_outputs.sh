@@ -11,6 +11,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/autodl_env.sh"
 SRC="$PROJECT_DIR/outputs"
 AUTODL_FS_DIR="${AUTODL_FS_DIR:-/root/autodl-fs}"
 DEST="${1:-${AUTODL_SYNC_DEST:-${AUTODL_FS_SYNC_DIR:-$AUTODL_FS_DIR/tsukiyo_outputs}}}"
@@ -26,8 +28,8 @@ fi
 
 # On AutoDL, never let an unmounted file storage silently create a directory on the 30GB system disk.
 if [[ "$DEST" == "$AUTODL_FS_DIR" || "$DEST" == "$AUTODL_FS_DIR"/* ]]; then
-  if [[ ! -d "$AUTODL_FS_DIR" ]]; then
-    echo "[sync] ERROR: $AUTODL_FS_DIR is not mounted (file storage unavailable); refusing to write to system disk." >&2
+  if ! autodl_fs_mounted "$AUTODL_FS_DIR"; then
+    echo "[sync] ERROR: $AUTODL_FS_DIR is not a mounted directory (file storage unavailable); refusing to write to system disk." >&2
     exit 3
   fi
 fi

@@ -34,8 +34,8 @@ SYNC_AFTER_EPOCH="${AUTODL_SYNC_AFTER_EPOCH:-1}"
 SYNC_DEST="${AUTODL_SYNC_DEST:-$AUTODL_FS_SYNC_DIR}"
 if [[ "$SYNC_AFTER_EPOCH" == "1" ]]; then
   if [[ "$SYNC_DEST" == "$AUTODL_FS_DIR" || "$SYNC_DEST" == "$AUTODL_FS_DIR"/* ]]; then
-    if [[ ! -d "$AUTODL_FS_DIR" ]]; then
-      echo "[autodl] ERROR: $AUTODL_FS_DIR is not mounted; cannot mirror outputs. Fix mount or set AUTODL_SYNC_AFTER_EPOCH=0 explicitly." >&2
+    if ! autodl_fs_mounted "$AUTODL_FS_DIR"; then
+      echo "[autodl] ERROR: $AUTODL_FS_DIR is not a mounted directory (file storage unavailable); refusing to mirror there or write to system disk. Fix mount or set AUTODL_SYNC_AFTER_EPOCH=0 explicitly." >&2
       exit 5
     fi
   fi
@@ -55,6 +55,9 @@ fi
 
 on_exit() {
   local rc=$?
+  # Cleanup/notification must never abort halfway: with set -e, a failed echo on a
+  # closed SSH pipe would otherwise skip error-path sync and auto-shutdown.
+  set +e
   trap - EXIT
   if [[ "$rc" -ne 0 ]]; then
     # rc=75 means another orchestrator owns the lock (this process did not start training):
