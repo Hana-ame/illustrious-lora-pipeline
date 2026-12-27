@@ -114,7 +114,11 @@ bash scripts/generate_weight_sweep.sh outputs/samples/epoch_01/weights <ckpt> 0.
 bash scripts/generate_anima_samples.sh outputs/samples/test_w08 <ckpt> 0.8
 # 重新拼权重对比图
 python scripts/make_weight_grid.py outputs/samples
+# 笛卡尔积完整性检测（epoch × 权重 × prompt/seed）
+python scripts/check_sweep_cartesian.py outputs/samples
 ```
+
+`check_sweep_cartesian.py` 会按 active 配置检查完整笛卡尔积：`epoch_00_baseline` 对应 `eval_prompts.txt` 的全部 seed；每个 `epoch_XX/weights/w_XX` 对应 `eval_weight_prompts.txt` 的全部 seed；每个 `epoch_XX/full_w_1.00` 对应全部 seed。缺失、重复、多余图片/目录、无法解析 seed 的文件都会报 FAIL，并写 `outputs/samples/cartesian_report.json`；`run_epoch_comparison.sh` 末尾也会自动跑一次。
 
 也可以单独运行：
 
