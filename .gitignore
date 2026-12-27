@@ -2,6 +2,8 @@
 data/00_raw_original/
 data/01_dataset/
 data/.state/
+data/pixiv_*_originals/
+upload_staging/
 models/
 outputs/
 vendor/

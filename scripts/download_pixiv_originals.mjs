@@ -147,7 +147,13 @@ async function fetchLinksViaCDP(ctx) {
       }
     }
     await Promise.all(Array.from({length: Math.min(6, ids.length || 1)}, worker));
-    return JSON.stringify({ listedIds: ids, metas, loggedOutNotice: 'Pixiv tab is not logged in; login/R18-hidden works are not returned by profile/all.' });
+    const loggedIn = !!document.querySelector('a[href*="/bookmarks"]') || !!document.querySelector('a[href*="upload.php"]');
+    return JSON.stringify({
+      listedIds: ids, metas, loggedIn,
+      listingNotice: loggedIn
+        ? 'Pixiv tab appears logged in; profile/all listed ' + ids.length + ' artworks.'
+        : 'Pixiv tab appears logged out; profile/all listed ' + ids.length + ' artworks. Login/R18-hidden works may require logging in.',
+    });
   })()`;
   const raw = await ctx.evalPage(expr, 240000);
   if (typeof raw !== 'string') throw new Error('unexpected CDP result type: ' + typeof raw);
@@ -232,7 +238,9 @@ async function main() {
   manifest.sourceTabUrl = ctx.sourceTabUrl;
   manifest.listedAt = new Date().toISOString();
   manifest.listedIds = ids;
-  manifest.loggedOutNotice = links.loggedOutNotice;
+  manifest.loggedIn = !!links.loggedIn;
+  manifest.listingNotice = links.listingNotice;
+  manifest.loggedOutNotice = links.loggedIn ? null : links.listingNotice;
   log(`CDP profile/all listed ${ids.length} artwork ids; metadata=${links.metas.length}`);
 
   const workIds = LIMIT ? ids.slice(0, LIMIT) : ids;
