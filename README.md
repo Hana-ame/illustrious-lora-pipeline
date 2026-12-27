@@ -1,5 +1,7 @@
 # illustrious-lora-pipeline
 
+GitHub: https://github.com/Hana-ame/illustrious-lora-pipeline
+
 把《AI DRAW WORKFLOW BLUEPRINT · 角色 LoRA 炼成全流程指南》（kfmax tid=1088615 第 9 图；Illustrious-XL v2.0 + sd-scripts + Prodigy）做成一条**放素材就自动跑、可开机自启、断了能续跑**的流水线。
 
 - 运行环境：Linux + NVIDIA GPU（≥16GB 显存，推荐 AutoDL 的 3090 24G / 4090 24G）
