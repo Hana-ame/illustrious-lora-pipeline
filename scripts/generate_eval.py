@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import gc
 import html
+import os
 import re
 import sys
 from pathlib import Path
@@ -46,14 +47,27 @@ def load_prompts() -> list[str]:
 
 
 def ckpt_sort_key(p: Path):
-    m = re.findall(r"(\d+)", p.stem)
-    return (int(m[-1]) if m else 0, p.stat().st_mtime)
+    """按版本 -> epoch 排序；无编号的最终档排在 `-000xxx` 编号档之后。
+
+    例：v1-000002 < v1-000014 < v1 < v2-000001 < v2
+    纯数字段补零，避免 v10 排到 v2 前面。
+    """
+    stem = p.stem
+    m = re.match(r"^(?P<base>.*?)-(?P<num>\d+)$", stem)
+    if m:
+        base, is_final, num = m.group("base"), 0, int(m.group("num"))
+    else:
+        base, is_final, num = stem, 1, 0
+    natural_base = re.sub(r"(\d+)", lambda x: f"{int(x.group(1)):08d}", base).lower()
+    return (natural_base, is_final, num, p.stat().st_mtime)
 
 
 def pick_ckpts(d: Path, maxn: int) -> list[Path]:
     files = sorted([p for p in d.glob("*.safetensors") if p.is_file()], key=ckpt_sort_key)
     if len(files) <= maxn or maxn <= 0:
         return files
+    if maxn == 1:
+        return [files[-1]]
     # 均匀抽：包含最后一档
     idx = sorted({round(i * (len(files) - 1) / (maxn - 1)) for i in range(maxn)})
     return [files[i] for i in idx]
@@ -62,8 +76,13 @@ def pick_ckpts(d: Path, maxn: int) -> list[Path]:
 def make_pipe(base: str):
     from diffusers import EulerAncestralDiscreteScheduler, StableDiffusionXLPipeline
 
+    # from_single_file 需要 SDXL config/tokenizer；纯净云机上默认允许从 HF/HF_ENDPOINT
+    # 拉取。真离线环境可设 HF_HUB_OFFLINE=1 或 EVAL_LOCAL_FILES_ONLY=1。
+    local_only = os.environ.get("EVAL_LOCAL_FILES_ONLY", "0") == "1" or os.environ.get(
+        "HF_HUB_OFFLINE", "0"
+    ).strip().lower() in {"1", "true", "yes"}
     pipe = StableDiffusionXLPipeline.from_single_file(
-        base, torch_dtype=torch.float16, use_safetensors=True, local_files_only=True
+        base, torch_dtype=torch.float16, use_safetensors=True, local_files_only=local_only
     )
     try:
         pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
@@ -73,6 +92,16 @@ def make_pipe(base: str):
     pipe.set_progress_bar_config(disable=True)
     pipe.enable_vae_tiling()
     return pipe
+
+
+def unload_lora(pipe) -> None:
+    try:
+        pipe.unload_lora_weights()
+    except Exception:  # noqa: BLE001
+        try:
+            pipe.delete_adapters(["default"])
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def main() -> int:
@@ -112,24 +141,31 @@ def main() -> int:
     from diffusers import StableDiffusionXLImg2ImgPipeline
 
     log("eval", f"ckpt {len(ckpts)} 个 × prompt {len(prompts)} 条 × seed {len(seeds)} 个；size {W}x{H}, steps {steps}, cfg {cfg}")
+    try:
+        pipe = make_pipe(str(base))
+    except Exception as e:  # noqa: BLE001
+        log("eval", f"✗ 底模加载失败：{e!r}")
+        return 1
+    img2img = StableDiffusionXLImg2ImgPipeline.from_pipe(pipe) if do_hires else None
+    if img2img is not None:
+        try:
+            img2img.scheduler = type(pipe.scheduler).from_config(pipe.scheduler.config)
+        except Exception:  # noqa: BLE001
+            pass
+        img2img.set_progress_bar_config(disable=True)
+
     grid_rows: list[tuple[str, Image.Image]] = []
     all_files: list[tuple[str, list[str]]] = []
     for ci, ck in enumerate(ckpts, 1):
         tag = ck.stem
-        log("eval", f"[{ci}/{len(ckpts)}] {ck.name} 加载中…")
+        log("eval", f"[{ci}/{len(ckpts)}] {ck.name} 加载 LoRA…")
         try:
-            pipe = make_pipe(str(base))
+            unload_lora(pipe)
             pipe.load_lora_weights(str(ck), adapter_name="default")
         except Exception as e:  # noqa: BLE001
             log("eval", f"✗ 加载 {ck.name} 失败：{e!r}（跳过这个 ckpt）")
+            unload_lora(pipe)
             continue
-        img2img = StableDiffusionXLImg2ImgPipeline.from_pipe(pipe) if do_hires else None
-        if img2img is not None:
-            try:
-                img2img.scheduler = type(pipe.scheduler).from_config(pipe.scheduler.config)
-            except Exception:  # noqa: BLE001
-                pass
-            img2img.set_progress_bar_config(disable=True)
 
         saved: list[str] = []
         d_ck = out / tag
@@ -193,13 +229,17 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001
             log("eval", f"✗ {ck.name} 出图出错：{e!r}")
         finally:
-            del pipe
-            if do_hires:
-                del img2img
+            unload_lora(pipe)
             gc.collect()
             torch.cuda.empty_cache()
         all_files.append((tag, saved))
         log("eval", f"  ✓ {tag}: {n} 组图 → {d_ck}")
+
+    if img2img is not None:
+        del img2img
+    del pipe
+    gc.collect()
+    torch.cuda.empty_cache()
 
     # 横排对比图
     if grid_rows:

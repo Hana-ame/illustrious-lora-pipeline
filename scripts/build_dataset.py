@@ -116,7 +116,7 @@ def main() -> int:
         "bucket_no_upscale = false\n"
         'caption_extension = ".txt"\n\n'
         "[[datasets]]\n"
-        f'resolution = "{res},{res}"\n'
+        f"resolution = {res}\n"
         f"batch_size = {batch}\n\n"
         + "\n".join(subsets)
     )

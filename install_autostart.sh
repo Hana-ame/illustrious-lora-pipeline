@@ -47,9 +47,15 @@ if [ -z "${METHODS[0]:-}" ] || ! ps -p 1 -o comm= 2>/dev/null | grep -q systemd;
   if [ -w /etc/profile.d ]; then
     cat > "$HOOK" <<EOF
 # auto start illustrious-lora-pipeline once per boot (first login shell)
-if [ -z "\${LORA_PIPELINE_BOOTED:-}" ] && [ -f "$ROOT/run_boot.sh" ]; then
-  export LORA_PIPELINE_BOOTED=1
-  ( nohup /bin/bash "$ROOT/run_boot.sh" >/dev/null 2>&1 & )
+# 用 boot_id 标记避免每个新 SSH 会话都重复拉起 run_boot.sh
+if [ -f "$ROOT/run_boot.sh" ]; then
+  _lora_boot_id="\$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)"
+  _lora_boot_mark="/tmp/zz-lora-pipeline.booted"
+  if [ "\$(cat "\$_lora_boot_mark" 2>/dev/null || true)" != "\$_lora_boot_id" ]; then
+    printf '%s\n' "\$_lora_boot_id" > "\$_lora_boot_mark" 2>/dev/null || true
+    export LORA_PIPELINE_BOOTED=1
+    ( nohup /bin/bash "$ROOT/run_boot.sh" >/dev/null 2>&1 & )
+  fi
 fi
 EOF
     chmod 644 "$HOOK"

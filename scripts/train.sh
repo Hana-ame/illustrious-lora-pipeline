@@ -29,7 +29,9 @@ if [ "${USE_DEBIASED_LOSS:-0}" = "1" ]; then
 fi
 TE_ARGS=(--network_train_unet_only)
 if [ "${TRAIN_TEXT_ENCODER:-0}" = "1" ]; then
-  TE_ARGS=(--text_encoder_lr "${TEXT_ENCODER_LR:-5e-5}")
+  # Prodigy 依赖内部自适应缩放 d，所有参数组都应保持 1.0 量级；
+  # 传 5e-5 这类小学习率会让 TE 的有效步长掉到极小，等于白训。
+  TE_ARGS=(--text_encoder_lr "${TEXT_ENCODER_LR:-1.0}")
 fi
 GC_ARGS=(--gradient_checkpointing)
 if [ "${GRADIENT_CHECKPOINTING:-1}" = "0" ]; then
@@ -61,6 +63,7 @@ COMMON=(
   --seed "$SEED"
   --max_data_loader_n_workers 2
   --persistent_data_loader_workers
+  --save_state
   --log_config
 )
 if [ "${CACHE_LATENTS:-1}" = "1" ]; then COMMON+=(--cache_latents_to_disk); fi
@@ -80,12 +83,25 @@ case "$STAGE" in
   v2)
     INIT="${2:?usage: train.sh v2 <v1的最后一个.safetensors>}"
     [ -f "$INIT" ] || { echo "[train] init 权重不存在：$INIT"; exit 1; }
-    echo "[train] v2 续训: init=$INIT, ${CONTINUE_EPOCHS} epochs, d_coef=${CONTINUE_D_COEF}"
+    STATE_DIR="$OUT/${TRIGGER_SAFE}_v1-state"
+    V2_ARGS=()
+    V2_MAX_EPOCHS="$CONTINUE_EPOCHS"
+    if [ -d "$STATE_DIR" ] && [ -n "$(ls -A "$STATE_DIR" 2>/dev/null)" ]; then
+      # v1 的 state 含 Prodigy 的 d 估计、优化器/调度器/RNG；resume 时
+      # max_train_epochs 必须填「v1 总轮数 + v2 追加轮数」，而不是只填追加轮数。
+      V2_ARGS=(--resume "$STATE_DIR")
+      V2_MAX_EPOCHS=$((TRAIN_EPOCHS + CONTINUE_EPOCHS))
+      echo "[train] v2 resume: state=$STATE_DIR, total max_train_epochs=$V2_MAX_EPOCHS"
+    else
+      V2_ARGS=(--network_weights "$INIT")
+      echo "[train] WARN: 未找到 v1 state 目录 $STATE_DIR；v2 仅用 --network_weights 加载权重，无法恢复 Prodigy 优化器状态"
+    fi
+    echo "[train] v2 续训: init=$INIT, 追加 ${CONTINUE_EPOCHS} epochs, d_coef=${CONTINUE_D_COEF}"
     exec accelerate launch --num_cpu_threads_per_process 1 --mixed_precision bf16 \
       "${COMMON[@]}" "${OPT_V2[@]}" \
-      --network_weights "$INIT" \
+      "${V2_ARGS[@]}" \
       --output_name "${TRIGGER_SAFE}_v2" \
-      --max_train_epochs "$CONTINUE_EPOCHS" \
+      --max_train_epochs "$V2_MAX_EPOCHS" \
       --save_every_n_epochs 1
     ;;
   *)

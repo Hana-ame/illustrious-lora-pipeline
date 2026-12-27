@@ -40,6 +40,8 @@ class Upscaler:
         self.desc = ModelLoader().load_from_file(str(model_path))
         self.desc.eval()
         self.desc.to(self.device)
+        if self.device.type == "cuda":
+            self.desc.half()
         self.scale = int(round(float(getattr(self.desc, "scale", 4) or 4)))
 
     def _infer(self, arr: np.ndarray) -> np.ndarray:
@@ -47,7 +49,6 @@ class Upscaler:
         t = torch.from_numpy(np.ascontiguousarray(arr)).permute(2, 0, 1).unsqueeze(0).to(self.device)
         if self.device.type == "cuda":
             t = t.half()
-            self.desc.half()
         with torch.no_grad():
             out = self.desc(t)
         out = out.squeeze(0).float().permute(1, 2, 0).clamp(0, 1).cpu().numpy()
@@ -125,7 +126,10 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001
             log("upscale", f"打不开 {p.name}: {e!r}")
             continue
-        col, _ = is_color_image(img)
+        # split_panels.py 会给 data/00_official_color/ 的图加 official__ 前缀；
+        # 官方彩图不再用饱和度阈值重猜（白底/冷色/黑白服装立绘容易被误判成黑白）。
+        forced_official = p.name.startswith("official__")
+        col, sat = (True, 1.0) if forced_official else is_color_image(img)
         dst_dir = out_col if col else out_bw
         w0, h0 = img.size
         img2 = img

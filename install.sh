@@ -57,11 +57,26 @@ PYEOF
 
 # ---- 3. sd-scripts（kohya-ss，官方 main 分支）----
 DS="$ROOT/vendor/sd-scripts"
+SD_COMMIT="${SD_SCRIPTS_COMMIT:-}"
 if [ ! -f "$DS/sdxl_train_network.py" ]; then
-  log "clone sd-scripts…"
   rm -rf "$DS"
-  git clone --depth 1 https://github.com/kohya-ss/sd-scripts.git "$DS" || {
-    log "github clone 失败，试镜像 gitee…"; git clone --depth 1 https://gitee.com/mirrors_kohya-ss/sd-scripts.git "$DS"; }
+  if [ -n "$SD_COMMIT" ]; then
+    log "clone sd-scripts @ $SD_COMMIT…"
+    mkdir -p "$DS"
+    if git -C "$DS" init -q && git -C "$DS" remote add origin https://github.com/kohya-ss/sd-scripts.git \
+      && git -C "$DS" fetch --depth 1 origin "$SD_COMMIT" && git -C "$DS" checkout -q --detach FETCH_HEAD; then
+      :
+    else
+      log "⚠ 固定 commit $SD_COMMIT 拉取失败 → 回退 main（建议网络恢复后删 vendor/sd-scripts 重试）"
+      rm -rf "$DS"
+      git clone --depth 1 https://github.com/kohya-ss/sd-scripts.git "$DS" || {
+        log "github clone 失败，试镜像 gitee…"; rm -rf "$DS"; git clone --depth 1 https://gitee.com/mirrors_kohya-ss/sd-scripts.git "$DS"; }
+    fi
+  else
+    log "clone sd-scripts（main 最新）…"
+    git clone --depth 1 https://github.com/kohya-ss/sd-scripts.git "$DS" || {
+      log "github clone 失败，试镜像 gitee…"; rm -rf "$DS"; git clone --depth 1 https://gitee.com/mirrors_kohya-ss/sd-scripts.git "$DS"; }
+  fi
 fi
 log "sd-scripts commit: $(git -C "$DS" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 

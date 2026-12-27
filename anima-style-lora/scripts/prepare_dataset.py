@@ -37,7 +37,9 @@ MAX_BUCKET = 1536
 MIN_BUCKET = 512
 EPOCHS_DEFAULT = 5
 BATCH_DEFAULT = 1
-CAPTION_DROPOUT = 0.05
+# Keep caption dropout disabled: train_anima_lora.sh uses --cache_text_encoder_outputs,
+# which conflicts with dynamic caption dropout in sd-scripts.
+CAPTION_DROPOUT = 0.0
 
 
 def sha256(path: Path) -> str:
@@ -170,7 +172,7 @@ bucket_no_upscale = false
 caption_extension = ".txt"
 
 [[datasets]]
-resolution = "{RESOLUTION},{RESOLUTION}"
+resolution = {RESOLUTION}
 batch_size = {args.batch_size}
 
 [[datasets.subsets]]
@@ -178,7 +180,6 @@ image_dir = "data/01_dataset"
 num_repeats = 1
 shuffle_caption = false
 keep_tokens = 1
-caption_dropout_rate = {CAPTION_DROPOUT:g}
 caption_extension = ".txt"
 """
     (TRAIN_DIR / "dataset.toml").write_text(toml, encoding="utf-8")
@@ -216,6 +217,7 @@ caption_extension = ".txt"
         f"dataset.toml: {TRAIN_DIR / 'dataset.toml'}",
         f"image_dir: data/01_dataset (relative to project root {ROOT})",
         "captions: run `python scripts/tag_wd14.py` then check _tag_report.csv; each image needs a same-stem .txt ending with trigger if absent",
+        "caption_dropout: disabled (0) to stay compatible with --cache_text_encoder_outputs",
     ]
     (TRAIN_DIR / "_dataset_summary.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
     print("\n".join(summary), flush=True)

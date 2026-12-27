@@ -70,9 +70,10 @@ log "================ 流水线启动 ================"
 log "ROOT=$ROOT TRIGGER=$TRIGGER AUTO_MODE=$AUTO_MODE WAIT_FOR_DATA=$WAIT_FOR_DATA GPU=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null | head -n1 || echo 'no nvidia-smi')"
 
 # ---------- STEP 0 等素材 ----------
+HAVE_DATASET=0
 while true; do
   if any_img "$ROOT/data/00_raw" || any_img "$ROOT/data/00_official_color" || any_img "$ROOT/data/00_ref"; then break; fi
-  if have_dataset; then log "已有 data/04_lora_dataset/dataset.toml，直接进入训练阶段"; break; fi
+  if have_dataset; then log "已有 data/04_lora_dataset/dataset.toml，直接进入训练阶段"; HAVE_DATASET=1; break; fi
   if [ "${WAIT_FOR_DATA:-1}" != "1" ]; then log "✗ 没找到素材（data/00_raw / data/00_official_color）且 WAIT_FOR_DATA=0 → 退出"; exit 1; fi
   log "等待素材：把漫画页/官方彩图放进 data/00_raw 和 data/00_official_color（每 30s 检查一次；也可放完再重跑本脚本）"
   sleep 30
@@ -89,6 +90,10 @@ if ! is_done assets; then
 fi
 
 # ---------- STEP 2 数据工程 ----------
+if ! is_done dataset && [ "$HAVE_DATASET" = "1" ]; then
+  log "跳过 STEP 2 数据工程（复用已有 data/04_lora_dataset/）"
+  mark_done dataset
+fi
 if ! is_done dataset; then
   if ! is_done split; then rm -rf "$ROOT/data/01_panels"; mkdir -p "$ROOT/data/01_panels"; fi
   run_stage split "$PY" "$ROOT/scripts/split_panels.py" || exit 1
