@@ -43,6 +43,7 @@
 - [ ] 底模定案：Anima Base v1.0（`models/diffusion_models/anima-base-v1.0.safetensors`，2B DiT、3.89GB）。
 - [ ] 配套模型定案：Qwen3 0.6B 文本编码器（`models/text_encoders/qwen_3_06b_base.safetensors`）+ Qwen-Image VAE（`models/vae/qwen_image_vae.safetensors`）；WAI-ANIMA1 仅作出图对照。
 - [ ] 训练超参定案（`configs/train.env`）：`dim=16 / alpha=8`、`LR=1e-4`、`AdamW8bit`、`constant`、`bf16`、`seed=42`、`max_epochs=5`、`batch=1`、`save_every_n_epochs=1`、`save_state=1`。
+  - LoRA 大小由 `NETWORK_DIM`（秩，决定容量和文件大小）与 `NETWORK_ALPHA`（缩放，不改文件大小）指定；当前 `16/8` 缩放 0.5，官方 Anima 示例为 `dim=8`；主轴保持 16/8，不需要指定目标 MB 大小。
 - [ ] 数据参数定案：1024×1024、bucket 512–1536 step 64、`num_repeats=1`、`caption_dropout_rate=0.05`、`shuffle_caption=false`。
 - [ ] 触发词定案：`tsukiyo_style`。
 - [ ] 评测提示词表定案：当前 active 为 `configs/eval_prompts.txt`（4 prompt × 2 seed）与 `configs/eval_weight_prompts.txt`（2 prompt × 2 seed）；若采用 `docs/eval_prompt_table_draft.md` 的 8 prompt 方案，先写入这两个 config 再继续。
@@ -161,6 +162,7 @@
 ## 5. 训练阶段
 
 - [ ] 复核 `configs/train.env`：`MAX_TRAIN_EPOCHS=5`、`SAVE_STATE=1`、`MIXED_PRECISION=bf16`、`BLOCKS_TO_SWAP=0`；16GB 卡保持 `GRADIENT_CHECKPOINTING_SKIP_BLOCKS=0`。
+  - epoch 预算参考（435 张、batch 1，1 epoch=435 step）：画风 LoRA 常见 3–8 epoch；主轴先跑 5 epoch（2175 step）；欠拟合可加到 8–10 epoch（3480–4350 step）；过拟合则回退到 2–4 epoch 或降低 LoRA 权重；小数据集角色 LoRA（20–100 张）常见 10–20 epoch，435 张风格 LoRA 不建议一上来超过 10 epoch。Anima 官方示例为 `max_train_epochs=10`。
 - [ ] 先跑基线 00 出图（可选单独执行；`run_epoch_comparison.sh` 会自动做）：
   ```bash
   bash scripts/generate_anima_samples.sh outputs/samples/epoch_00_baseline
