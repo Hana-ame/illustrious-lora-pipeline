@@ -86,16 +86,17 @@
 - `data/00_raw_original/` 原图保留不动；`data/01_dataset/` 是训练用规范化副本（去重/跳过损坏/过小图，详见 `_dataset_stats.json`）。
 - 本机（Windows）仅完成数据/模型准备，未在本地跑训练；本地验证脚本：`python scripts/verify_assets.py --skip-hash`。
 
-## Epoch 0–5 对比实验流程
+## Epoch 0–10 对比实验流程
 
-固定评测提示词在 `configs/eval_prompts.txt`（4 个 prompt × 2 个 seed，832×1216，30 步，guidance 4.5，flow_shift 5.0），每次都用同一套 prompt/seed 生成，便于对比无 LoRA（epoch 00）与 epoch 1–5 的差异。
+固定评测提示词在 `configs/eval_prompts.txt`（4 个 prompt × 2 个 seed，832×1216，30 步，guidance 4.5，flow_shift 5.0），每次都用同一套 prompt/seed 生成，便于对比无 LoRA（epoch 00）与 epoch 1–10 的差异。
 
 ```bash
-# 在云端项目根目录、已装好 sd-scripts 依赖后执行
-bash scripts/run_epoch_comparison.sh
+# 在云端项目根目录、已装好 sd-scripts 依赖后执行；输出 epoch 1–10 的
+# tsukiyo_style_anima_v1-000001.safetensors ... -000010.safetensors
+EPOCHS=10 bash scripts/run_epoch_comparison.sh
 ```
 
-脚本会自动化：先生成 epoch 00（无 LoRA 基线）→ 第 1 个 epoch 训练完成后生成 epoch_01 → 用 `--save_state`/`--resume` 续训第 2…5 个 epoch，每完成一个 epoch 立刻生成该 epoch 的样本 → 输出拼图 `outputs/samples/epoch_00-05_compare.jpg`。
+脚本会自动化：先生成 epoch 00（无 LoRA 基线）→ 第 1 个 epoch 训练完成后生成 epoch_01 → 用 `--save_state`/`--resume` 续训第 2…10 个 epoch，每完成一个 epoch 立刻生成该 epoch 的样本 → 输出拼图 `outputs/samples/epoch_00-05_compare.jpg`（文件名固定，但包含实际存在的全部 epoch 行）。
 
 主轴完成后，可选超参探索（学习率、LoRA dim/alpha、调度器、caption dropout）见 `FROM_SCRATCH.md` 第 7.5 节。
 

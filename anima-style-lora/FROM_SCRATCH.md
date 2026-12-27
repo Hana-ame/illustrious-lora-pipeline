@@ -167,11 +167,13 @@
   ```bash
   bash scripts/generate_anima_samples.sh outputs/samples/epoch_00_baseline
   ```
-- [ ] 一键逐 epoch 训练 + 对比（推荐主入口）：
+- [ ] 一键逐 epoch 训练 + 对比（推荐主入口；产出 epoch 1–10 全部 LoRA checkpoint）：
   ```bash
-  bash scripts/run_epoch_comparison.sh
+  EPOCHS=10 bash scripts/run_epoch_comparison.sh
   ```
-  脚本会：epoch00 基线 → 逐 epoch 训练（`--save_state`/`--resume` + `--initial_epoch`）→ 每 epoch 权重扫描 + 1.0 全量参考 → 拼图 → 笛卡尔积检测。
+  脚本会：epoch00 基线 → 逐 epoch 1…10 训练（`--save_state`/`--resume` + `--initial_epoch`）→ 每 epoch 权重扫描 + 1.0 全量参考 → 拼图 → 笛卡尔积检测。
+  - 每个 epoch 结束都会产出编号文件：`outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors` 到 `...-000010.safetensors`（`SNAPSHOT_EPOCH_CKPT=1` 把每轮最终的无编号 `<output_name>.safetensors` 复制成编号文件；之前 epoch 的编号文件不会被删除）。
+  - 若只想保存 checkpoint、不想每轮自动出图扫参，可临时只手动跑 `train_anima_lora.sh`（按上面“手动单 epoch / 续训”的变量逐轮执行）；主入口默认每轮顺带出图。
 - [ ] 如需手动单 epoch / 续训：
   ```bash
   INITIAL_EPOCH=1 MAX_TRAIN_EPOCHS=1 SNAPSHOT_EPOCH_CKPT=1 SAVE_STATE=1 SAVE_EVERY_N_EPOCHS=1 bash scripts/train_anima_lora.sh
