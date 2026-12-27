@@ -10,7 +10,7 @@
 #   outputs/samples/epoch_00-05_compare.jpg
 #   outputs/samples/cartesian_report.json (full epoch x weight x prompt/seed audit)
 # Environment:
-#   EPOCHS=5 (default), SKIP_BASELINE=0, SKIP_TRAIN=0
+#   EPOCHS=10 (default), SKIP_BASELINE=0, SKIP_TRAIN=0
 #   WEIGHT_SWEEP="0.2 0.4 0.6 0.8 1.0 1.2"
 set -euo pipefail
 
@@ -19,7 +19,7 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_DIR"
 source "$PROJECT_DIR/configs/train.env"
 
-EPOCHS="${EPOCHS:-5}"
+EPOCHS="${EPOCHS:-10}"
 SAMPLES_ROOT="$PROJECT_DIR/outputs/samples"
 STATE_DIR="$OUTPUT_DIR/${OUTPUT_NAME}-state"
 
