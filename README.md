@@ -133,6 +133,19 @@ bash scripts/generate_anima_samples.sh outputs/samples/epoch_01/full_w_1.00 outp
 
 样本目录很小（默认 5 epoch：基线 8 张 + 每 epoch 权重扫描 24 张 + 完整权重 1.0 参考 8 张 = 168 张，约 100–200 MB），下载到本地后可直接删除云端 `outputs/samples/` 临时目录；模型检查点和训练 state 保留在云端，方便继续加 epoch。
 
+## Pixiv 补充数据（LUKS 镜像）
+
+Pixiv 用户 8968（月夜）公开作品原图作为补充数据，不混入现有 435 张 `data/00_raw_original/`，单独封装在：
+
+- `upload_staging/tsukiyo_pixiv_supplement_luks.img`：128MB 稀疏 LUKS2 + ext4 镜像，含 26 张原图（68,633,070 bytes）+ `manifest.json` + `README.txt`；密码与 `data/.state/encrypted_archive_password.txt` 相同；已上传到 AutoDL 文件存储根目录（134,217,728 bytes，远端大小已核对一致）。
+- `data/.state/pixiv_8968_manifest.json`：元数据/下载清单（标题、标签、原图 URL、镜像 URL、尺寸、SHA256）。
+- 下载脚本：`scripts/download_pixiv_originals.mjs`（通过本机 Edge CDP 9413 的现有 Pixiv tab 取链接，走 `https://pximg.moonchan.xyz` + 原路径镜像下载；无代理直连）。
+- 封装脚本：`scripts/make_luks_vault.sh <src_dir> <vault_img> <size_mb> <password_file>`。
+
+打开（WSL，需要 sudo）：`printf '%s' "$(cat data/.state/encrypted_archive_password.txt)" | sudo cryptsetup open --key-file - upload_staging/tsukiyo_pixiv_supplement_luks.img tsukiyo_pixiv && sudo mkdir -p /mnt/tsukiyo_pixiv && sudo mount /dev/mapper/tsukiyo_pixiv /mnt/tsukiyo_pixiv`；用完 `sudo umount /mnt/tsukiyo_pixiv && sudo cryptsetup close tsukiyo_pixiv`。
+
+注意：下载时 Pixiv 现有 tab 处于未登录状态，`profile/all` 只返回 26 个公开可见作品；页面提示“Some works are not being displayed. Please log in”的登录/R18 隐藏作品没有下载。登录该 tab 后可重跑脚本补齐。
+
 ## 参考
 
 - sd-scripts Anima 训练官方文档：`docs/anima_train_network.md`（原链接 `https://github.com/kohya-ss/sd-scripts/blob/main/docs/anima_train_network.md`）
