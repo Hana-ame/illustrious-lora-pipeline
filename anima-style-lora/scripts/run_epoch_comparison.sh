@@ -68,7 +68,7 @@ if command -v flock >/dev/null 2>&1; then
   exec 9>>"$LOCK_FILE"
   if ! flock -n 9; then
     echo "[orchestrate] another run_epoch_comparison.sh is already running (lock: $LOCK_FILE)" >&2
-    exit 6
+    exit 75
   fi
 fi
 

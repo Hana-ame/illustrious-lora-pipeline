@@ -12,6 +12,7 @@ Covers:
   - state corruption after backup -> restore .prev -> retry current epoch
   - LR_SCHEDULER guard
 """
+import fcntl
 import json
 import os
 import re
@@ -409,6 +410,17 @@ for line in Path(prompts).read_text(encoding="utf-8").splitlines():
         report = json.loads((self.samples_root() / "cartesian_report.json").read_text())
         self.assertEqual(report["summary"]["expected_cells"], 18)  # 2 baseline + 4*(2*2)
         self.assertTrue(report["passed"], report["summary"])
+
+    def test_lock_conflict_exit_75(self):
+        # Lock-busy must use a dedicated exit code (75) so AutoDL wrapper never confuses it
+        # with a training-validation failure (train_anima_lora.sh can exit 6).
+        lock = self.proj / "outputs" / ".run_epoch_comparison.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with lock.open("w") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            r = self.run_orchestrator(EPOCHS="1")
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+        self.assertEqual(len(self.train_calls()), 0)
 
     def test_lr_scheduler_guard(self):
         r = self.run_orchestrator(EPOCHS="1", LR_SCHEDULER="cosine")

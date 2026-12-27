@@ -194,7 +194,7 @@
   - 训练完成且 state 已推进到 epoch e，但编号快照缺失：从无编号 `<output_name>.safetensors`（校验 `ss_epoch == e`）原子补回；若只有无编号 checkpoint 而 state 未到 e（保存中途中断的边界），则从 `*-state.prev` 恢复并重训该 epoch，不会误跳过；
   - 基线/权重样本目录：8 个 seed 齐全且每张图都能完整解码、尺寸 832×1216 才跳过；缺图/截断/尺寸不符/重复目录先清空再重生成，避免重复 seed 文件；
   - 末尾自动重建 `epoch_XX_weight_sweep.jpg`、`epoch_00-10_compare.jpg` 与 488 格 `cartesian_report.json`（拼图失败直接报错退出）；
-  - 并发运行由 `outputs/.run_epoch_comparison.lock` 阻止（子进程不继承锁 fd）；现场日志写入 `outputs/samples/pipeline.log`（带时间戳，显示逐 epoch 停在哪一步）；逐 epoch 续训仅支持 `LR_SCHEDULER=constant`，其它调度器会直接拒绝运行。
+  - 并发运行由 `outputs/.run_epoch_comparison.lock` 阻止（子进程不继承锁 fd）；锁冲突使用专用退出码 75，wrapper 不会把它误当训练失败去同步/自动关机；现场日志写入 `outputs/samples/pipeline.log`（带时间戳，显示逐 epoch 停在哪一步）；逐 epoch 续训仅支持 `LR_SCHEDULER=constant`，其它调度器会直接拒绝运行。
 - [ ] 如需手动单 epoch / 续训：
   ```bash
   INITIAL_EPOCH=1 MAX_TRAIN_EPOCHS=1 SNAPSHOT_EPOCH_CKPT=1 SAVE_STATE=1 SAVE_EVERY_N_EPOCHS=1 bash scripts/train_anima_lora.sh
