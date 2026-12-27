@@ -85,6 +85,47 @@ def main() -> int:
             problems.append("dataset.toml image_dir missing or not found from project root")
         if "resolution" not in text or "batch_size" not in text:
             problems.append("dataset.toml missing resolution/batch_size")
+        cfg = None
+        try:
+            import tomllib
+            cfg = tomllib.loads(text)
+        except Exception:
+            try:
+                import toml
+                cfg = toml.loads(text)
+            except Exception as e:  # noqa: BLE001
+                problems.append(f"dataset.toml cannot be parsed as TOML: {e!r}")
+        if isinstance(cfg, dict):
+            datasets = cfg.get("datasets", [])
+            if not isinstance(datasets, list) or not datasets:
+                problems.append("dataset.toml has no [[datasets]] entries")
+            for i, ds_cfg in enumerate(datasets if isinstance(datasets, list) else []):
+                res = ds_cfg.get("resolution") if isinstance(ds_cfg, dict) else None
+                res_ok = isinstance(res, int) and not isinstance(res, bool)
+                res_ok = res_ok or (
+                    isinstance(res, list)
+                    and len(res) == 2
+                    and all(isinstance(x, int) and not isinstance(x, bool) for x in res)
+                )
+                if not res_ok:
+                    problems.append(
+                        f"dataset.toml datasets[{i}].resolution={res!r} invalid; "
+                        "sd-scripts requires int or [int, int] (not a string)"
+                    )
+                subsets = ds_cfg.get("subsets", []) if isinstance(ds_cfg, dict) else []
+                for j, sub in enumerate(subsets if isinstance(subsets, list) else []):
+                    if not isinstance(sub, dict):
+                        continue
+                    dropout = sub.get("caption_dropout_rate", 0) or 0
+                    try:
+                        dropout = float(dropout)
+                    except (TypeError, ValueError):
+                        dropout = 0.0
+                    if dropout > 0:
+                        problems.append(
+                            f"dataset.toml datasets[{i}].subsets[{j}].caption_dropout_rate={dropout:g} "
+                            "conflicts with train_anima_lora.sh --cache_text_encoder_outputs"
+                        )
 
     if not args.dataset_only:
         print("[verify] models:")
