@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Baseline + one-epoch-at-a-time training + fixed-prompt sample generation.
+# Each epoch also generates a LoRA multiplier sweep (default 0.2..1.2) for a 4-image subset.
 # Intended to run on the rented GPU machine from the project root:
 #   bash scripts/run_epoch_comparison.sh
 # Outputs:
 #   outputs/samples/epoch_00_baseline
-#   outputs/samples/epoch_01 ... epoch_05
+#   outputs/samples/epoch_01/weights/w_0.20 ... epoch_01/full_w_1.00 ...
+#   outputs/samples/epoch_01/epoch_01_weight_sweep.jpg
 #   outputs/samples/epoch_00-05_compare.jpg
 # Environment:
 #   EPOCHS=5 (default), SKIP_BASELINE=0, SKIP_TRAIN=0
+#   WEIGHT_SWEEP="0.2 0.4 0.6 0.8 1.0 1.2"
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,13 +49,18 @@ if [[ "${SKIP_TRAIN:-0}" != "1" ]]; then
       echo "[orchestrate] expected checkpoint not found: $ckpt" >&2
       exit 5
     fi
-    echo "[orchestrate] generating samples from $(basename "$ckpt")"
-    bash "$PROJECT_DIR/scripts/generate_anima_samples.sh" "$epoch_dir" "$ckpt"
+    echo "[orchestrate] generating weight sweep for $(basename "$ckpt")"
+    bash "$PROJECT_DIR/scripts/generate_weight_sweep.sh" "$epoch_dir/weights" "$ckpt"
+    REF_WEIGHT="${REFERENCE_LORA_MULTIPLIER:-1.0}"
+    REF_LABEL="$(printf '%.2f' "$REF_WEIGHT")"
+    echo "[orchestrate] generating full-prompt reference samples (weight=$REF_LABEL)"
+    bash "$PROJECT_DIR/scripts/generate_anima_samples.sh" "$epoch_dir/full_w_${REF_LABEL}" "$ckpt" "$REF_WEIGHT"
     sync || true
   done
 fi
 
 if command -v python >/dev/null 2>&1; then
+  python "$PROJECT_DIR/scripts/make_weight_grid.py" "$SAMPLES_ROOT" || true
   python "$PROJECT_DIR/scripts/make_epoch_grid.py" "$SAMPLES_ROOT" || true
 fi
 echo "[orchestrate] done. samples: $SAMPLES_ROOT"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Generate fixed-prompt Anima sample images for one checkpoint.
 # Usage:
-#   bash scripts/generate_anima_samples.sh <out_dir> [lora_weight]
+#   bash scripts/generate_anima_samples.sh <out_dir> [lora_weight] [lora_multiplier]
+# lora_multiplier defaults to 1.0; override with the 3rd argument or LORA_MULTIPLIER.
 # If lora_weight is omitted, generate with base Anima (epoch 00 baseline).
 set -euo pipefail
 
@@ -10,8 +11,9 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_DIR"
 source "$PROJECT_DIR/configs/train.env"
 
-OUT_DIR="${1:?usage: generate_anima_samples.sh <out_dir> [lora_weight]}"
+OUT_DIR="${1:?usage: generate_anima_samples.sh <out_dir> [lora_weight] [lora_multiplier]}"
 LORA_WEIGHT="${2:-}"
+LORA_MULTIPLIER="${3:-${LORA_MULTIPLIER:-1.0}}"
 PROMPTS_FILE="${EVAL_PROMPTS:-$PROJECT_DIR/configs/eval_prompts.txt}"
 SD_SCRIPTS_DIR="${SD_SCRIPTS_DIR:-$PROJECT_DIR/vendor/sd-scripts}"
 INFER_SCRIPT="$SD_SCRIPTS_DIR/anima_minimal_inference.py"
@@ -42,8 +44,8 @@ ARGS=(
   --attn_mode "${ATTN_MODE:-torch}"
 )
 if [[ -n "$LORA_WEIGHT" ]]; then
-  ARGS+=(--lora_weight "$LORA_WEIGHT" --lora_multiplier 1.0)
-  echo "[samples] lora=$LORA_WEIGHT"
+  ARGS+=(--lora_weight "$LORA_WEIGHT" --lora_multiplier "$LORA_MULTIPLIER")
+  echo "[samples] lora=$LORA_WEIGHT multiplier=$LORA_MULTIPLIER"
 else
   echo "[samples] lora=NONE (base / epoch 00)"
 fi

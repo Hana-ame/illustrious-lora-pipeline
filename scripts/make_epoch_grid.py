@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Build a side-by-side contact sheet for epoch_00_baseline + epoch_01..N samples."""
+"""Build a side-by-side contact sheet for epoch_00_baseline + epoch_01..N samples.
+
+Uses the full-prompt reference images at LoRA weight 1.0 (full_w_*) per epoch.
+"""
 import sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
@@ -13,7 +16,11 @@ if not EPOCH_DIRS:
     raise SystemExit(f"no epoch_* dirs under {ROOT}")
 
 def images_in(d):
-    return sorted([x for x in d.iterdir() if x.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")])
+    # New runs store the full 8-prompt reference at weight 1.0 under full_w_*;
+    # older/simple runs store images directly in the epoch dir.
+    full_dirs = sorted([x for x in d.iterdir() if x.is_dir() and x.name.startswith("full_w_")])
+    src = full_dirs[-1] if full_dirs else d
+    return sorted([x for x in src.iterdir() if x.is_file() and x.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")])
 
 cols = max(len(images_in(d)) for d in EPOCH_DIRS)
 if cols == 0:

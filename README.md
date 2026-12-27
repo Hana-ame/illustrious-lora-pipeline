@@ -95,7 +95,26 @@
 bash scripts/run_epoch_comparison.sh
 ```
 
-脚本会自动化：先生成 epoch 00（无 LoRA 基线）→ 第 1 个 epoch 训练完成后生成 epoch_01 → 用 `--save_state`/`--resume` 续训第 2…5 个 epoch，每完成一个 epoch 立刻生成该 epoch 的样本（`outputs/samples/epoch_XX/`）→ 输出拼图 `outputs/samples/epoch_00-05_compare.jpg`。
+脚本会自动化：先生成 epoch 00（无 LoRA 基线）→ 第 1 个 epoch 训练完成后生成 epoch_01 → 用 `--save_state`/`--resume` 续训第 2…5 个 epoch，每完成一个 epoch 立刻生成该 epoch 的样本 → 输出拼图 `outputs/samples/epoch_00-05_compare.jpg`。
+
+每个 epoch 还会自动做一次 **LoRA 权重扫描**（默认 `0.2 0.4 0.6 0.8 1.0 1.2`，使用 `configs/eval_weight_prompts.txt` 的 2 个 prompt × 2 个 seed），输出到：
+
+- `outputs/samples/epoch_XX/weights/w_0.20/` … `w_1.20/`：各权重生成的 4 张图
+- `outputs/samples/epoch_XX/full_w_1.00/`：权重 1.0 的完整 8 张评测图（用于 epoch 间对比）
+- `outputs/samples/epoch_XX/epoch_XX_weight_sweep.jpg`：该 epoch 的权重对比拼图（含无 LoRA 基线行）
+
+单独运行权重扫描：
+
+```bash
+# 默认权重 0.2 0.4 0.6 0.8 1.0 1.2
+bash scripts/generate_weight_sweep.sh outputs/samples/epoch_01/weights outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors
+# 自定义权重列表（也可在 configs/train.env 里改 WEIGHT_SWEEP）
+bash scripts/generate_weight_sweep.sh outputs/samples/epoch_01/weights <ckpt> 0.3 0.5 0.7 1.0
+# 单张/指定权重生成
+bash scripts/generate_anima_samples.sh outputs/samples/test_w08 <ckpt> 0.8
+# 重新拼权重对比图
+python scripts/make_weight_grid.py outputs/samples
+```
 
 也可以单独运行：
 
@@ -105,10 +124,10 @@ bash scripts/generate_anima_samples.sh outputs/samples/epoch_00_baseline
 MAX_TRAIN_EPOCHS=1 SAVE_EVERY_N_EPOCHS=1 SAVE_STATE=1 bash scripts/train_anima_lora.sh
 # 续训下一个 epoch：
 RESUME="$PWD/outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-state" MAX_TRAIN_EPOCHS=2 SAVE_EVERY_N_EPOCHS=1 SAVE_STATE=1 bash scripts/train_anima_lora.sh
-bash scripts/generate_anima_samples.sh outputs/samples/epoch_01 outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors
+bash scripts/generate_anima_samples.sh outputs/samples/epoch_01/full_w_1.00 outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors 1.0
 ```
 
-样本目录很小（48 张图约几十 MB），下载到本地后可直接删除云端 `outputs/samples/` 临时目录；模型检查点和训练 state 保留在云端，方便继续加 epoch。
+样本目录很小（默认 5 epoch：基线 8 张 + 每 epoch 权重扫描 24 张 + 完整权重 1.0 参考 8 张 = 168 张，约 100–200 MB），下载到本地后可直接删除云端 `outputs/samples/` 临时目录；模型检查点和训练 state 保留在云端，方便继续加 epoch。
 
 ## 参考
 
