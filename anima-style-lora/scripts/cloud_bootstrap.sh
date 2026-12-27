@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Cloud GPU machine bootstrap: check torch/CUDA, dataset preflight, install sd-scripts, download models, verify.
-# Intended to run from the AutoDL LOCAL data disk, e.g. /root/autodl-tmp/tsukiyo_run:
-#   cd /root/autodl-tmp/tsukiyo_run && bash scripts/cloud_bootstrap.sh
+# Cloud GPU machine bootstrap: check torch/CUDA, dataset preflight, install sd-scripts, prepare models, verify.
+# Intended to run from the AutoDL LOCAL data disk, e.g. /root/autodl-tmp/tsukiyo_run/anima-style-lora:
+#   cd /root/autodl-tmp/tsukiyo_run/anima-style-lora && bash scripts/cloud_bootstrap.sh
 #
 # AutoDL notes (official docs 2026-12-28):
 #   - Do NOT run from /root/autodl-fs (slow network storage, 20GB free) or from the 30GB system disk.
 #   - All models / outputs go under the local data disk; HF/TMP caches are redirected there too.
-#   - Dataset preflight runs BEFORE any multi-GB model download so a broken bundle fails fast.
+#   - If /root/autodl-fs has the model file, copy it to local disk and verify size+SHA256 (per docs:
+#     important data on file storage, copy to local disk for training I/O). Missing files fall back
+#     to downloading from hf-mirror.
+#   - Dataset preflight runs BEFORE any multi-GB model download so a broken dataset fails fast.
 #   - Optional WAI-ANIMA1 (4.2GB, only for comparison) is skipped by default; set INCLUDE_WAI=1 to fetch it.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,6 +25,7 @@ autodl_check_free_gb "$PROJECT_DIR" "${AUTODL_BOOTSTRAP_MIN_FREE_GB:-12}" || exi
 HF_BASE="${HF_ENDPOINT:-https://hf-mirror.com}"
 PYTHON_BIN="${PYTHON_BIN:-python}"
 INCLUDE_WAI="${INCLUDE_WAI:-0}"
+AUTODL_MODEL_SOURCE_DIR="${AUTODL_MODEL_SOURCE_DIR:-$AUTODL_FS_DIR}"
 
 # Optional AutoDL academic acceleration (GitHub/HuggingFace only); off by default so hf-mirror works normally.
 if [[ "${AUTODL_USE_TURBO:-0}" == "1" && -f /etc/network_turbo ]]; then
@@ -49,13 +53,55 @@ PY
 # 3) sd-scripts (pinned commit by default) + Python deps
 bash "$SCRIPT_DIR/setup_sd_scripts.sh"
 
-# 4) Models (download on cloud into the local project dir; hf-mirror is fast on Linux servers)
+# 4) Models: prefer local file storage copy -> local data disk (verified), else download from hf-mirror.
+model_valid() {
+  local out="$1" size="$2" sha="$3"
+  [[ -f "$out" ]] || return 1
+  [[ "$(stat -c%s "$out" 2>/dev/null || echo 0)" == "$size" ]] || return 1
+  [[ "$(sha256sum "$out" 2>/dev/null | awk '{print $1}')" == "$sha" ]]
+}
+
+copy_model_from_fs() {
+  local out="$1" size="$2" sha="$3" label="$4"
+  local base src got
+  base="$(basename "$out")"
+  src="$AUTODL_MODEL_SOURCE_DIR/$base"
+  [[ -f "$src" ]] || return 1
+  got="$(stat -c%s "$src" 2>/dev/null || echo 0)"
+  if [[ "$got" != "$size" ]]; then
+    echo "[bootstrap] WARN: file-storage copy of $label has size $got != $size; downloading instead" >&2
+    return 1
+  fi
+  echo "[bootstrap] copying $label from file storage -> local disk: $src -> $out"
+  rm -f -- "$out.part"
+  if ! cp -f -- "$src" "$out.part"; then
+    echo "[bootstrap] WARN: copy failed for $label; downloading instead" >&2
+    rm -f -- "$out.part"
+    return 1
+  fi
+  if ! model_valid "$out.part" "$size" "$sha"; then
+    echo "[bootstrap] WARN: file-storage copy of $label failed size/SHA256 check; downloading instead" >&2
+    rm -f -- "$out.part"
+    return 1
+  fi
+  mv -f -- "$out.part" "$out"
+  echo "[bootstrap] model OK from file storage: $label"
+  return 0
+}
+
 download_one() {
   local url="$1" out="$2" size="$3" sha="$4" label="$5"
   mkdir -p "$(dirname "$out")"
-  if [[ -f "$out" ]] && [[ "$(stat -c%s "$out")" == "$size" ]] && [[ "$(sha256sum "$out" | awk '{print $1}')" == "$sha" ]]; then
+  if model_valid "$out" "$size" "$sha"; then
     echo "[bootstrap] model OK (exists): $label"
     return 0
+  fi
+  if autodl_fs_mounted "$AUTODL_MODEL_SOURCE_DIR"; then
+    if copy_model_from_fs "$out" "$size" "$sha" "$label"; then
+      return 0
+    fi
+  else
+    echo "[bootstrap] WARN: model source $AUTODL_MODEL_SOURCE_DIR is not a mounted directory; downloading from $HF_BASE" >&2
   fi
   echo "[bootstrap] downloading $label -> $out ($size bytes)"
   rm -f "$out.part"
