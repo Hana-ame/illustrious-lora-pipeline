@@ -145,6 +145,8 @@ Pixiv 用户 8968（月夜）公开作品原图作为补充数据，不混入现
 
 打开（WSL，需要 sudo）：`printf '%s' "$(cat data/.state/encrypted_archive_password.txt)" | sudo cryptsetup open --key-file - upload_staging/tsukiyo_pixiv_supplement_luks.img tsukiyo_pixiv && sudo mkdir -p /mnt/tsukiyo_pixiv && sudo mount /dev/mapper/tsukiyo_pixiv /mnt/tsukiyo_pixiv`；用完 `sudo umount /mnt/tsukiyo_pixiv && sudo cryptsetup close tsukiyo_pixiv`。
 
+下次 LUKS 优化方案（本次镜像不重建，仅记录）：解锁时加 `--perf-no_read_workqueue --perf-no_write_workqueue`，挂载时加 `-o noatime`；例：`printf '%s' "$(cat data/.state/encrypted_archive_password.txt)" | sudo cryptsetup open --perf-no_read_workqueue --perf-no_write_workqueue --key-file - upload_staging/tsukiyo_pixiv_supplement_luks.img tsukiyo_pixiv && sudo mount -o noatime /dev/mapper/tsukiyo_pixiv /mnt/tsukiyo_pixiv`。用 `sudo cryptsetup status tsukiyo_pixiv` 看到 `flags: no_read_workqueue no_write_workqueue` 即生效；对 NVMe 上随机小文件 I/O 延迟有帮助。
+
 注意：2026-12-28 Pixiv 已登录后重新枚举，`profile/all` 返回 27 个公开作品（原 26 个 + 新可见作品 `88439348`「☘」，xRestrict=0），已全部下载并打标；如后续仍有登录/R18 隐藏作品差异，可重跑 `node scripts/download_pixiv_originals.mjs` 补齐（会跳过已有文件）。
 
 ## 参考
