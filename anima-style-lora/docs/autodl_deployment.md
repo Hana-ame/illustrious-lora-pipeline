@@ -96,6 +96,7 @@ AutoDL 文件存储（/root/autodl-fs，慢但可靠，20GB 免费）
   EPOCHS=10 AUTO_SHUTDOWN=1 bash scripts/autodl_run_epoch_comparison.sh
   ```
   - 自动关机命令是 `/usr/bin/shutdown`；只在输出同步/流程结束后执行；JupyterLab 里启动也能运行。
+  - Ctrl-C/SIGTERM/SIGHUP 会按失败处理（rc=130/143/129），不会误触发 `AUTO_SHUTDOWN=1`；若同时开了 `AUTO_SHUTDOWN_ON_ERROR=1`，会先同步已有输出再关机。
   - 默认不建议一开始就开 `AUTO_SHUTDOWN_ON_ERROR=1`，先看一次报错再决定。
 - [ ] 同步目的地可用 `AUTODL_SYNC_DEST=/root/autodl-fs/你的目录` 改；关闭同步用 `AUTODL_SYNC_AFTER_EPOCH=0`（不推荐在 AutoDL 上关闭，本地盘无冗余）。
 - [ ] 收尾：确认 `/root/autodl-fs/tsukiyo_outputs/` 有 `tsukiyo_style_lora/`、`samples/`（含 `cartesian_report.json` 与拼图）等；在控制台点“关机”（不要“释放”），确认实例已关机停止计费；15 天内如需继续可开机（GPU 不预留，可能需等待/迁移）。

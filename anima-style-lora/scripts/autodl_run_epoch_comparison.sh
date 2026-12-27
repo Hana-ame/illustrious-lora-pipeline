@@ -58,7 +58,7 @@ on_exit() {
   # Cleanup/notification must never abort halfway: with set -e, a failed echo on a
   # closed SSH pipe would otherwise skip error-path sync and auto-shutdown.
   set +e
-  trap - EXIT
+  trap - EXIT INT TERM HUP
   if [[ "$rc" -ne 0 ]]; then
     # rc=75 means another orchestrator owns the lock (this process did not start training):
     # never mirror or auto-shutdown a machine that may be training in the other process.
@@ -90,6 +90,12 @@ on_exit() {
   exit "$rc"
 }
 trap on_exit EXIT
+# Without explicit signal traps Bash's EXIT trap sees rc=0 on Ctrl-C/SIGTERM/SIGHUP,
+# which takes the success branch and wrongly runs AUTO_SHUTDOWN=1. Map signals to
+# proper non-zero codes so interrupt/disconnect is treated as a failure instead.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 echo "[autodl] EPOCHS=${EPOCHS:-10} (use EPOCHS=1 for first smoke test)"
 echo "[autodl] sync_after_epoch=$SYNC_AFTER_EPOCH sync_dest=$SYNC_DEST auto_shutdown=${AUTO_SHUTDOWN:-0} auto_shutdown_on_error=${AUTO_SHUTDOWN_ON_ERROR:-0}"

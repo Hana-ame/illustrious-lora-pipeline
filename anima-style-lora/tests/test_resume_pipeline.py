@@ -17,10 +17,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -427,6 +429,72 @@ for line in Path(prompts).read_text(encoding="utf-8").splitlines():
         self.assertEqual(r.returncode, 2)
         self.assertEqual(len(self.train_calls()), 0)
         self.assertIn("LR_SCHEDULER=constant", (self.samples_root() / "pipeline.log").read_text())
+
+
+class WrapperSignalTests(unittest.TestCase):
+    """AutoDL wrapper signal handling: signals must not look like success (rc=0)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="wrapper_signal_"))
+        self.proj = self.tmp / "proj"
+        scripts = self.proj / "scripts"
+        scripts.mkdir(parents=True)
+        for name in ("autodl_run_epoch_comparison.sh", "autodl_env.sh"):
+            shutil.copy2(SCRIPTS / name, scripts / name)
+        self.marker = self.tmp / "shutdown_called"
+        fake_shutdown = self.tmp / "fake_shutdown.sh"
+        fake_shutdown.write_text(
+            "#!/usr/bin/env bash\n"
+            f"echo called > \"{self.marker}\"\n"
+        )
+        fake_shutdown.chmod(0o755)
+        wrapper = scripts / "autodl_run_epoch_comparison.sh"
+        wrapper.write_text(wrapper.read_text().replace("/usr/bin/shutdown", str(fake_shutdown)))
+        child = scripts / "run_epoch_comparison.sh"
+        child.write_text("#!/usr/bin/env bash\nsleep 30\n")
+        child.chmod(0o755)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _run_and_signal(self, sig, extra_env):
+        env = os.environ.copy()
+        env.update({
+            "AUTODL_ALLOW_NON_LOCAL": "1",
+            "AUTODL_SYNC_AFTER_EPOCH": "0",
+            "SKIP_DAEMON_WARN": "1",
+        })
+        env.update(extra_env)
+        p = subprocess.Popen(
+            ["bash", str(self.proj / "scripts" / "autodl_run_epoch_comparison.sh")],
+            cwd=self.proj, env=env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        try:
+            time.sleep(0.8)
+            os.killpg(os.getpgid(p.pid), sig)
+            return p.wait(timeout=5)
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+
+    def test_signal_is_failure_not_auto_shutdown_success(self):
+        # Ctrl-C/SIGTERM/SIGHUP used to make Bash's EXIT trap see rc=0, which took the
+        # AUTO_SHUTDOWN=1 success branch and shut the machine down. They must be failures.
+        for sig, expected in ((signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)):
+            with self.subTest(sig=sig):
+                if self.marker.exists():
+                    self.marker.unlink()
+                rc = self._run_and_signal(sig, {"AUTO_SHUTDOWN": "1"})
+                self.assertEqual(rc, expected)
+                self.assertFalse(self.marker.exists(), "AUTO_SHUTDOWN=1 must not fire on signal")
+
+    def test_signal_typed_error_honors_auto_shutdown_on_error(self):
+        rc = self._run_and_signal(signal.SIGINT, {"AUTO_SHUTDOWN_ON_ERROR": "1"})
+        self.assertEqual(rc, 130)
+        self.assertTrue(self.marker.exists(), "SIGINT with AUTO_SHUTDOWN_ON_ERROR=1 should stop billing")
 
 
 if __name__ == "__main__":
