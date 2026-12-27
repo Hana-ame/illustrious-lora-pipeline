@@ -91,8 +91,22 @@ if [[ -n "${RESUME:-}" ]]; then
     exit 4
   fi
 fi
+# For epoch-by-epoch runs: sd-scripts resets global_step each invocation, so its
+# train_state.json current_step is not cumulative; explicitly fix the epoch index.
+if [[ -n "${INITIAL_EPOCH:-}" ]]; then
+  ARGS+=(--initial_epoch "$INITIAL_EPOCH")
+fi
 
 echo "[train] launching: accelerate launch --num_processes 1 --num_machines 1 --num_cpu_threads_per_process 1 $TRAIN_SCRIPT ${ARGS[*]}"
 PYTHONUNBUFFERED=1 accelerate launch --num_processes 1 --num_machines 1 --num_cpu_threads_per_process 1 \
   "$TRAIN_SCRIPT" "${ARGS[@]}"
-echo "[train] finished. LoRA: $OUTPUT_DIR/${OUTPUT_NAME}.safetensors"
+FINAL_LORA="$OUTPUT_DIR/${OUTPUT_NAME}.safetensors"
+echo "[train] finished. LoRA: $FINAL_LORA"
+# sd-scripts does not save a numbered checkpoint for the final epoch (only the
+# unsuffixed last checkpoint); snapshot it so epoch-by-epoch callers can find it.
+if [[ "${SNAPSHOT_EPOCH_CKPT:-0}" == "1" && -f "$FINAL_LORA" ]]; then
+  EPOCH_NUM="${INITIAL_EPOCH:-$MAX_TRAIN_EPOCHS}"
+  EPOCH_CKPT="$OUTPUT_DIR/$(printf '%s-%06d.safetensors' "$OUTPUT_NAME" "$EPOCH_NUM")"
+  cp -f -- "$FINAL_LORA" "$EPOCH_CKPT"
+  echo "[train] epoch snapshot: $EPOCH_CKPT"
+fi

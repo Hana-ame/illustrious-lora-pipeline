@@ -168,12 +168,14 @@
   ```bash
   bash scripts/run_epoch_comparison.sh
   ```
-  脚本会：epoch00 基线 → 逐 epoch 训练（`--save_state`/`--resume`）→ 每 epoch 权重扫描 + 1.0 全量参考 → 拼图 → 笛卡尔积检测。
-- [ ] 如需手动单 epoch：
+  脚本会：epoch00 基线 → 逐 epoch 训练（`--save_state`/`--resume` + `--initial_epoch`）→ 每 epoch 权重扫描 + 1.0 全量参考 → 拼图 → 笛卡尔积检测。
+- [ ] 如需手动单 epoch / 续训：
   ```bash
-  MAX_TRAIN_EPOCHS=1 SAVE_STATE=1 SAVE_EVERY_N_EPOCHS=1 bash scripts/train_anima_lora.sh
-  RESUME="$PWD/outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-state" MAX_TRAIN_EPOCHS=2 SAVE_STATE=1 SAVE_EVERY_N_EPOCHS=1 bash scripts/train_anima_lora.sh
+  INITIAL_EPOCH=1 MAX_TRAIN_EPOCHS=1 SNAPSHOT_EPOCH_CKPT=1 SAVE_STATE=1 SAVE_EVERY_N_EPOCHS=1 bash scripts/train_anima_lora.sh
+  RESUME="$PWD/outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-state" INITIAL_EPOCH=2 MAX_TRAIN_EPOCHS=2 SNAPSHOT_EPOCH_CKPT=1 SAVE_STATE=1 SAVE_EVERY_N_EPOCHS=1 bash scripts/train_anima_lora.sh
   ```
+  - 续训必须走 `RESUME=<output_name>-state` 状态目录（含 model/optimizer/scheduler 和 Python/torch/CUDA/numpy RNG 状态），不能只加载 LoRA `.safetensors`；只挂 LoRA 会重置 optimizer/LR 调度器/step，不等价于连续训练。
+  - `INITIAL_EPOCH` 用于指定本次从第几个 epoch 开始（sd-scripts 的 `train_state.json` 在分开启动时会重置 global_step，不能靠 `MAX_TRAIN_EPOCHS` 累加来自动跳 epoch）；`SNAPSHOT_EPOCH_CKPT=1` 会在训练结束后把 `<output_name>.safetensors` 复制成 `<output_name>-00000e.safetensors`（sd-scripts 不写最后一个 epoch 的编号 checkpoint）。
 - [ ] 训练中观察：日志里的 `s/it`、loss 是否 NaN、每次 epoch 是否有 checkpoint `*-000001.safetensors` 等；OOM 时设 `BLOCKS_TO_SWAP=4` 重试（变慢）。
 - [ ] 记录实际训练耗时与费用（按平台账单/小时价）。
 

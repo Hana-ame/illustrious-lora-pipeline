@@ -36,15 +36,21 @@ if [[ "${SKIP_TRAIN:-0}" != "1" ]]; then
     ckpt="$OUTPUT_DIR/$(printf '%s-%06d.safetensors' "$OUTPUT_NAME" "$e")"
     echo "[orchestrate] ===== epoch $e/$EPOCHS ====="
     if [[ "$e" -eq 1 ]]; then
-      MAX_TRAIN_EPOCHS=1 SAVE_STATE=1 SAVE_EVERY_N_EPOCHS=1 \
+      INITIAL_EPOCH="$e" MAX_TRAIN_EPOCHS="$e" SNAPSHOT_EPOCH_CKPT=1 SAVE_STATE=1 SAVE_EVERY_N_EPOCHS=1 \
         bash "$PROJECT_DIR/scripts/train_anima_lora.sh"
     else
       if [[ ! -d "$STATE_DIR" ]]; then
         echo "[orchestrate] missing resume state: $STATE_DIR" >&2
         exit 4
       fi
-      RESUME="$STATE_DIR" MAX_TRAIN_EPOCHS="$e" SAVE_STATE=1 SAVE_EVERY_N_EPOCHS=1 \
+      # Pass --initial_epoch explicitly: sd-scripts' train_state.json step is not
+      # cumulative across separate invocations, but --resume restores optimizer,
+      # scheduler, RNG and sampler state, and --initial_epoch selects epoch e.
+      RESUME="$STATE_DIR" INITIAL_EPOCH="$e" MAX_TRAIN_EPOCHS="$e" SNAPSHOT_EPOCH_CKPT=1 SAVE_STATE=1 SAVE_EVERY_N_EPOCHS=1 \
         bash "$PROJECT_DIR/scripts/train_anima_lora.sh"
+    fi
+    if [[ ! -f "$ckpt" && -f "$OUTPUT_DIR/${OUTPUT_NAME}.safetensors" ]]; then
+      cp -f -- "$OUTPUT_DIR/${OUTPUT_NAME}.safetensors" "$ckpt"
     fi
     if [[ ! -f "$ckpt" ]]; then
       echo "[orchestrate] expected checkpoint not found: $ckpt" >&2

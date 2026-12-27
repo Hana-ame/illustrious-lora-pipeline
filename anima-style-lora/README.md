@@ -125,11 +125,13 @@ python scripts/check_sweep_cartesian.py outputs/samples
 ```bash
 bash scripts/generate_anima_samples.sh outputs/samples/epoch_00_baseline
 # 单个 epoch 训练：
-MAX_TRAIN_EPOCHS=1 SAVE_EVERY_N_EPOCHS=1 SAVE_STATE=1 bash scripts/train_anima_lora.sh
-# 续训下一个 epoch：
-RESUME="$PWD/outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-state" MAX_TRAIN_EPOCHS=2 SAVE_EVERY_N_EPOCHS=1 SAVE_STATE=1 bash scripts/train_anima_lora.sh
+INITIAL_EPOCH=1 MAX_TRAIN_EPOCHS=1 SNAPSHOT_EPOCH_CKPT=1 SAVE_EVERY_N_EPOCHS=1 SAVE_STATE=1 bash scripts/train_anima_lora.sh
+# 续训下一个 epoch（必须用 RESUME 状态目录，不能只加载 LoRA 权重）：
+RESUME="$PWD/outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-state" INITIAL_EPOCH=2 MAX_TRAIN_EPOCHS=2 SNAPSHOT_EPOCH_CKPT=1 SAVE_EVERY_N_EPOCHS=1 SAVE_STATE=1 bash scripts/train_anima_lora.sh
 bash scripts/generate_anima_samples.sh outputs/samples/epoch_01/full_w_1.00 outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors 1.0
 ```
+
+逐 epoch 续训时，`RESUME` 指向的 `*-state` 目录恢复 model / optimizer / LR scheduler / Python、torch、CUDA、numpy RNG 状态；`INITIAL_EPOCH` 指定本次训练的 epoch 序号（1-based），`SNAPSHOT_EPOCH_CKPT=1` 会生成该 epoch 的 `*-00000e.safetensors`。只把上一轮 LoRA 权重作为 `--network_weights` 继续训练不等价，因为优化器动量、LR 调度器和随机状态会重置。
 
 样本目录很小（默认 5 epoch：基线 8 张 + 每 epoch 权重扫描 24 张 + 完整权重 1.0 参考 8 张 = 168 张，约 100–200 MB），下载到本地后可直接删除云端 `outputs/samples/` 临时目录；模型检查点和训练 state 保留在云端，方便继续加 epoch。
 
