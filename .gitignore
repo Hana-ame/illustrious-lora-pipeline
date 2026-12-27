@@ -1,0 +1,20 @@
+# 运行期产物 / 大文件不入库（模型、素材、日志、缓存）
+data/**
+!data/**/
+!data/**/.gitkeep
+models/**
+!models/**/
+!models/**/.gitkeep
+vendor/**
+!vendor/**/
+!vendor/**/.gitkeep
+logs/**
+!logs/**/
+!logs/**/.gitkeep
+config/prompts_auto.txt
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store

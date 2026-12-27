@@ -1,0 +1,6 @@
+# 验收提示词（每行一条；`{trigger}` 会被替换成 pipeline.env 里的 TRIGGER）
+# 写法对应流程图 Stage B「原生 1MP 同态出图」：底图 832×1216、Euler a、28 步、CFG 5、seed 1001/1002。
+# 如果想要 Qwen 自动生成提示词：把 pipeline.env 的 ENABLE_PROMPT_HELPER 改成 1（会生成 config/prompts_auto.txt 优先使用）。
+{trigger}, 1girl, solo, upper body, looking at viewer, smile, white background
+{trigger}, 1girl, solo, full body, standing, white background
+{trigger}, 1girl, solo, portrait, close-up, soft lighting

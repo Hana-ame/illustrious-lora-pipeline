@@ -1,0 +1,8 @@
+# 本流水线的额外 Python 依赖（torch / torchvision 由 install.sh 处理；sd-scripts 自己的依赖在 vendor/sd-scripts/requirements.txt）
+# onnxruntime 由 install.sh 按 GPU/CPU 自动选择安装（onnxruntime-gpu 优先）
+dghs-imgutils>=0.6.0
+spandrel>=0.4.0
+peft>=0.13.0
+omegaconf>=2.3.0
+pillow>=10.0.0
+numpy>=1.26.0
