@@ -36,11 +36,11 @@
    bash scripts/cloud_bootstrap.sh
    ```
    它会：校验 GPU/PyTorch → `git clone` sd-scripts（直连失败自动走 `ghproxy.net` 镜像）→ `pip install -r requirements.txt` → 从 `hf-mirror.com` 并行下 3 个官方模型 + WAI-ANIMA 并校验 SHA256 → 跑 `verify_assets.py`。
-3. 开始训练：
+3. 开始训练并产出评测图（10 epoch 全笛卡尔积）：
    ```bash
-   bash scripts/train_anima_lora.sh
+   EPOCHS=10 bash scripts/run_epoch_comparison.sh
    ```
-   等价核心命令（脚本已封装）：
+   每完成一个 epoch 立刻生成该 epoch 的 48 张全组合图（见下文「Epoch 0–10 对比实验流程」）。如只训练不逐轮出图，可用 `SNAPSHOT_EPOCH_CKPT=1 bash scripts/train_anima_lora.sh`；其等价核心命令：
    ```bash
    accelerate launch --num_processes 1 --num_machines 1 --num_cpu_threads_per_process 1 \
      vendor/sd-scripts/anima_train_network.py \
@@ -55,20 +55,20 @@
      --network_dim 16 --network_alpha 8 --network_train_unet_only \
      --learning_rate 1e-4 --optimizer_type AdamW8bit --lr_scheduler constant \
      --timestep_sampling sigmoid --discrete_flow_shift 1.0 \
-     --max_train_epochs 5 --save_every_n_epochs 1 \
+     --max_train_epochs 10 --save_every_n_epochs 1 \
      --mixed_precision bf16 --gradient_checkpointing \
      --cache_latents --cache_text_encoder_outputs \
      --vae_chunk_size 64 --vae_disable_cache --qwen_image_vae_2d \
      --attn_mode torch --seed 42 \
      --max_data_loader_n_workers 2 --persistent_data_loader_workers
    ```
-4. 产出：`outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1.safetensors`（以及每个 epoch 的中间权重 `*-000001.safetensors` 等，按验证效果选一版）。
+4. 产出：`outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors` … `-000010.safetensors`（主入口逐 epoch 快照，epoch 1–10 都有编号文件）；无编号的 `tsukiyo_style_anima_v1.safetensors` 是最后 epoch 的副本；续训时用 `--resume` 指向 `*-state` 状态目录（详见下文）。
 
-**时间/成本估算**：435 张 × 5 epoch = 2175 step；官方文档 RTX PRO 6000（batch 1、dim 16、bf16、cache、flash）约 0.85 s/step，A4000 16GB 用 `torch` attention 预计约 1.5–2.5 s/step，训练约 1–1.5 小时；加首次 latent/TE 缓存约 5–10 分钟。按 ¥0.94/时约 ¥1–2（不含开机/上传时间）。
+**时间/成本估算**：435 张 × 10 epoch = 4350 step；按官方 RTX PRO 6000 约 0.85 s/step，以及 A4000 16GB torch attention 约 1.5–2.5 s/step 估算，训练约 2–3 小时；另加 488 张评测图（按单张实测耗时估算：若 20 秒/张约 +2.7 小时）；按 ¥0.94/时训练本身约 ¥2–3（不含出图/开机/上传）。
 
 ## 可调参数（`configs/train.env`）
 
-- `MAX_TRAIN_EPOCHS`（默认 5）：435 张 × 5 = 2175 步；风格 LoRA 建议先跑 5 epoch，看 3/4/5 epoch 中间权重哪一版最像，再决定加步数。
+- `MAX_TRAIN_EPOCHS`（默认 10）：435 张 × 10 = 4350 步；主入口逐 epoch 训练并保留 1–10 每轮 checkpoint，可从中回退选最优 epoch，不必预先押注某一轮。
 - `NETWORK_DIM` / `NETWORK_ALPHA`（默认 16 / 8）：官方示例是 dim 8；16 是画师风格常用默认，显存/文件更小可改 8。
 - `GRADIENT_CHECKPOINTING_SKIP_BLOCKS`（默认 0）：16GB 卡可试 7（约 +3GB 显存，略快），OOM 就回 0。
 - `BLOCKS_TO_SWAP`（默认 0）：实在 OOM 才设 >0（CPU↔GPU 换块，会变慢）。

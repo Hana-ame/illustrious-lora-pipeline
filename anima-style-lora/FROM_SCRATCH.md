@@ -11,7 +11,7 @@
 - [3. 模型与环境准备](#s3)
 - [4. 云端上传与开机](#s4)
 - [5. 训练阶段](#s5)
-- [6. 出图与权重扫描阶段](#s6)
+- [6. 出图与权重扫描阶段（10 epoch 全笛卡尔积）](#s6)
 - [7. 验收与选型](#s7)
   - [7.5 可选：超参探索阶段（主轴完成后）](#s7-5)
 - [8. 收尾与交付](#s8)
@@ -42,13 +42,13 @@
 
 - [ ] 底模定案：Anima Base v1.0（`models/diffusion_models/anima-base-v1.0.safetensors`，2B DiT、3.89GB）。
 - [ ] 配套模型定案：Qwen3 0.6B 文本编码器（`models/text_encoders/qwen_3_06b_base.safetensors`）+ Qwen-Image VAE（`models/vae/qwen_image_vae.safetensors`）；WAI-ANIMA1 仅作出图对照。
-- [ ] 训练超参定案（`configs/train.env`）：`dim=16 / alpha=8`、`LR=1e-4`、`AdamW8bit`、`constant`、`bf16`、`seed=42`、`max_epochs=5`、`batch=1`、`save_every_n_epochs=1`、`save_state=1`。
+- [ ] 训练超参定案（`configs/train.env`）：`dim=16 / alpha=8`、`LR=1e-4`、`AdamW8bit`、`constant`、`bf16`、`seed=42`、`max_epochs=10`、`batch=1`、`save_every_n_epochs=1`、`save_state=1`。
   - LoRA 大小由 `NETWORK_DIM`（秩，决定容量和文件大小）与 `NETWORK_ALPHA`（缩放，不改文件大小）指定；当前 `16/8` 缩放 0.5，官方 Anima 示例为 `dim=8`；主轴保持 16/8，不需要指定目标 MB 大小。
 - [ ] 数据参数定案：1024×1024、bucket 512–1536 step 64、`num_repeats=1`、`caption_dropout_rate=0.05`、`shuffle_caption=false`。
 - [ ] 触发词定案：`tsukiyo_style`。
-- [ ] 评测提示词表定案：当前 active 为 `configs/eval_prompts.txt`（4 prompt × 2 seed）与 `configs/eval_weight_prompts.txt`（2 prompt × 2 seed）；若采用 `docs/eval_prompt_table_draft.md` 的 8 prompt 方案，先写入这两个 config 再继续。
+- [ ] 评测提示词表定案：`configs/eval_prompts.txt` 全部 8 条（4 prompt × 2 seed）作为唯一全笛卡尔积提示词表；`configs/eval_weight_prompts.txt` 仅作 legacy 兼容别名（内容同步为 8 条）；若采用 `docs/eval_prompt_table_draft.md` 的 8 prompt 方案，先写入 `eval_prompts.txt` 再继续。
 - [ ] 权重扫描范围定案：默认 `0.2 0.4 0.6 0.8 1.0 1.2`（`WEIGHT_SWEEP`），参考权重 `1.0`。
-- [ ] 预算定案：训练+扫参预计 2–3h；记录可接受最高费用（vGPU-32GB 约 ¥3.3–5；A4000 约 ¥2.5–4）。
+- [ ] 预算定案：10 epoch = 4350 step 训练 + 488 张评测图（每 epoch 48 张 + 基线 8 张），不再沿用旧 5 epoch 估算；按云机实测 `s/it` 与单张出图耗时计算总时长，并记录可接受最高费用（显存 OOM 时 `BLOCKS_TO_SWAP=4` 会变慢）。
 
 <a id="s2"></a>
 
@@ -161,8 +161,8 @@
 
 ## 5. 训练阶段
 
-- [ ] 复核 `configs/train.env`：`MAX_TRAIN_EPOCHS=5`、`SAVE_STATE=1`、`MIXED_PRECISION=bf16`、`BLOCKS_TO_SWAP=0`；16GB 卡保持 `GRADIENT_CHECKPOINTING_SKIP_BLOCKS=0`。
-  - epoch 预算参考（435 张、batch 1，1 epoch=435 step）：画风 LoRA 常见 3–8 epoch；主轴先跑 5 epoch（2175 step）；欠拟合可加到 8–10 epoch（3480–4350 step）；过拟合则回退到 2–4 epoch 或降低 LoRA 权重；小数据集角色 LoRA（20–100 张）常见 10–20 epoch，435 张风格 LoRA 不建议一上来超过 10 epoch。Anima 官方示例为 `max_train_epochs=10`。
+- [ ] 复核 `configs/train.env`：`MAX_TRAIN_EPOCHS=10`、`SAVE_STATE=1`、`MIXED_PRECISION=bf16`、`BLOCKS_TO_SWAP=0`；16GB 卡保持 `GRADIENT_CHECKPOINTING_SKIP_BLOCKS=0`。
+  - epoch 预算参考（435 张、batch 1，1 epoch=435 step）：当前方案直接跑 10 epoch（4350 step），每轮保留 checkpoint，可在 1–10 中回退选最优；画风 LoRA 常见 3–8 epoch，若 10 epoch 过拟合就选更早 epoch 或降低权重。Anima 官方示例为 `max_train_epochs=10`。
 - [ ] 先跑基线 00 出图（可选单独执行；`run_epoch_comparison.sh` 会自动做）：
   ```bash
   bash scripts/generate_anima_samples.sh outputs/samples/epoch_00_baseline
@@ -231,9 +231,9 @@
 
 ### 7.5 可选：超参探索阶段（主轴完成后）
 
-> 只有在 0–7 主轴（数据 → 5 epoch → 权重扫描 → 选型）完成后才做。固定主轴选出的目标 epoch 预算、seed 和评测提示词/采样参数；一次只改一组超参，记录配置与费用。
+> 只有在 0–10 主轴（数据 → 10 epoch → 全笛卡尔积出图 → 选型）完成后才做。固定主轴选出的目标 epoch 预算、seed 和评测提示词/采样参数；一次只改一组超参，记录配置与费用。
 
-- [ ] 先定固定预算：从主轴结果确定目标 epoch（默认 5；欠拟合可到 8–10），所有候选都跑到同一预算后再对比。
+- [ ] 先定固定预算：从主轴结果确定目标 epoch（默认沿用主轴 10；或主轴上选出的最优 epoch），所有候选都跑到同一预算后再对比。
 - [ ] 第 1 组（优先）：学习率（保持 `NETWORK_DIM=16`/`NETWORK_ALPHA=8`、AdamW8bit、constant）：`5e-5`、`1e-4`（基线）、`2e-4`；先只跑这 3 个。
 - [ ] 第 2 组：LoRA 容量（固定最佳 LR；保持 alpha/dim=0.5）：`(dim,alpha)` = `(8,4)`、`(16,8)`（基线）、`(32,16)`；记录文件大小、显存和训练速度。
 - [ ] 第 3 组（可选）：优化器 / LR 调度：`AdamW8bit + constant`（基线）对比 `AdamW8bit + cosine`。`cosine` 依赖总步数，必须按固定目标 epoch 一次连续跑到结束，不要用逐 epoch 改 `MAX_TRAIN_EPOCHS` 的方式 resume。
