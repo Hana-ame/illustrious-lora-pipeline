@@ -7,6 +7,7 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 SD_SCRIPTS_DIR="${SD_SCRIPTS_DIR:-$PROJECT_DIR/vendor/sd-scripts}"
 REPO_URL="${SD_SCRIPTS_REPO:-https://github.com/kohya-ss/sd-scripts.git}"
 MIRROR_URL="${SD_SCRIPTS_MIRROR:-https://ghproxy.net/https://github.com/kohya-ss/sd-scripts.git}"
+SD_SCRIPTS_COMMIT="${SD_SCRIPTS_COMMIT:-88ff6b5391e89822d0463df8769591273d0d28b1}"
 PYTHON_BIN="${PYTHON_BIN:-python}"
 
 echo "[setup] python: $("$PYTHON_BIN" --version)"
@@ -24,17 +25,44 @@ if ver < (2, 5):
     raise SystemExit(f"[setup] torch {torch.__version__} < 2.5; Anima may produce NaN. Pick an image with PyTorch >= 2.5.")
 PY
 
+# Fetch a single pinned commit into a fresh directory (works on GitHub and ghproxy).
+fetch_pinned_commit() {
+  local dir="$1" url="$2"
+  rm -rf -- "$dir"
+  mkdir -p "$dir"
+  git -C "$dir" init -q
+  git -C "$dir" remote add origin "$url"
+  if [[ -n "$SD_SCRIPTS_COMMIT" ]] && git -C "$dir" fetch --depth 1 origin "$SD_SCRIPTS_COMMIT" >/dev/null 2>&1; then
+    git -C "$dir" checkout -q --detach FETCH_HEAD
+    return 0
+  fi
+  rm -rf -- "$dir"
+  return 1
+}
+
 if [[ ! -d "$SD_SCRIPTS_DIR/.git" ]]; then
   mkdir -p "$(dirname "$SD_SCRIPTS_DIR")"
-  echo "[setup] cloning sd-scripts -> $SD_SCRIPTS_DIR"
-  git clone --depth 1 "$REPO_URL" "$SD_SCRIPTS_DIR" || {
-    echo "[setup] direct clone failed, retrying via mirror: $MIRROR_URL"
-    rm -rf "$SD_SCRIPTS_DIR"
-    git clone --depth 1 "$MIRROR_URL" "$SD_SCRIPTS_DIR"
-  }
+  echo "[setup] cloning sd-scripts -> $SD_SCRIPTS_DIR (pin=${SD_SCRIPTS_COMMIT:-main})"
+  if ! fetch_pinned_commit "$SD_SCRIPTS_DIR" "$REPO_URL"; then
+    echo "[setup] pinned commit fetch failed from origin; retrying mirror: $MIRROR_URL"
+    if ! fetch_pinned_commit "$SD_SCRIPTS_DIR" "$MIRROR_URL"; then
+      echo "[setup] WARN: pinned commit $SD_SCRIPTS_COMMIT unavailable; falling back to latest main" >&2
+      rm -rf -- "$SD_SCRIPTS_DIR"
+      git clone --depth 1 "$REPO_URL" "$SD_SCRIPTS_DIR" || {
+        echo "[setup] direct clone failed, retrying via mirror: $MIRROR_URL"
+        rm -rf -- "$SD_SCRIPTS_DIR"
+        git clone --depth 1 "$MIRROR_URL" "$SD_SCRIPTS_DIR"
+      }
+    fi
+  fi
 else
-  echo "[setup] sd-scripts already cloned at $SD_SCRIPTS_DIR (skip git pull to keep a tested revision)"
+  cur="$(git -C "$SD_SCRIPTS_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
+  echo "[setup] sd-scripts already cloned at $SD_SCRIPTS_DIR (HEAD=$cur; keep existing checkout)"
+  if [[ -n "$SD_SCRIPTS_COMMIT" && "$cur" != "$SD_SCRIPTS_COMMIT" ]]; then
+    echo "[setup] WARN: existing checkout differs from pinned $SD_SCRIPTS_COMMIT; keeping it. Re-clone or git checkout the pin to reproduce." >&2
+  fi
 fi
+echo "[setup] sd-scripts HEAD: $(git -C "$SD_SCRIPTS_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
 if [[ ! -f "$SD_SCRIPTS_DIR/anima_train_network.py" ]]; then
   echo "[setup] anima_train_network.py not found in $SD_SCRIPTS_DIR; update sd-scripts (need Anima support)" >&2
   exit 1

@@ -17,6 +17,8 @@
 # Environment:
 #   EPOCHS=10 (default), SKIP_BASELINE=0, SKIP_TRAIN=0
 #   WEIGHT_SWEEP="0.2 0.4 0.6 0.8 1.0 1.2"
+#   AUTODL_SYNC_AFTER_EPOCH=0 (default; set 1 by autodl_run_epoch_comparison.sh to mirror outputs)
+#   AUTODL_SYNC_DEST=/root/autodl-fs/tsukiyo_outputs
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -33,12 +35,24 @@ PROMPTS_FILE="$PROJECT_DIR/configs/eval_prompts.txt"
 PYTHON_BIN="${PYTHON_BIN:-python}"
 CHECK_DIR="$PROJECT_DIR/scripts/check_dir_complete.py"
 CHECK_ARTIFACT="$PROJECT_DIR/scripts/check_epoch_artifact.py"
+AUTODL_SYNC_AFTER_EPOCH="${AUTODL_SYNC_AFTER_EPOCH:-0}"
+AUTODL_SYNC_DEST="${AUTODL_SYNC_DEST:-/root/autodl-fs/tsukiyo_outputs}"
 
 mkdir -p "$SAMPLES_ROOT" "$OUTPUT_DIR"
 LOG_FILE="$SAMPLES_ROOT/pipeline.log"
 
 log() {
   printf '%s %s\n' "$(date '+%F %T')" "$*" | tee -a "$LOG_FILE"
+}
+
+autodl_sync_back() {
+  [[ "$AUTODL_SYNC_AFTER_EPOCH" == "1" ]] || return 0
+  log "[sync] mirroring outputs -> $AUTODL_SYNC_DEST"
+  if ! AUTODL_SYNC_DEST="$AUTODL_SYNC_DEST" bash "$PROJECT_DIR/scripts/autodl_sync_outputs.sh" "$AUTODL_SYNC_DEST" >>"$LOG_FILE" 2>&1; then
+    log "[orchestrate] ERROR: output mirror to $AUTODL_SYNC_DEST failed; local outputs kept at $OUTPUT_DIR and $SAMPLES_ROOT"
+    exit 10
+  fi
+  log "[sync] mirror done"
 }
 
 # One orchestrator at a time; flock is released automatically if the shell dies.
@@ -162,6 +176,7 @@ if [[ "${SKIP_TRAIN:-0}" != "1" ]]; then
     WEIGHT_SWEEP_SKIP_EXISTING=1 bash "$PROJECT_DIR/scripts/generate_weight_sweep.sh" "$epoch_dir/weights" "$ckpt"
     sync || true
     log "[samples] epoch $e: grid complete"
+    autodl_sync_back
   done
 fi
 
@@ -183,4 +198,5 @@ if command -v "$PYTHON_BIN" >/dev/null 2>&1; then
     exit 9
   fi
 fi
+autodl_sync_back
 log "[orchestrate] done. samples: $SAMPLES_ROOT"

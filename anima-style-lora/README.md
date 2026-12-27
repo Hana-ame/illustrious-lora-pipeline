@@ -4,7 +4,7 @@
 训练数据：[Artist] Tsukiyo 画集（e-hentai gid `3079737` / token `f615f34ce7`，435 页），逐张通过图片页的 **Download original** 入口下载原图。
 触发词：`tsukiyo_style`
 
-> 本地 GTX 750 Ti 2GB 不能训练（Anima 需要 bf16，实测峰值 ~11GB 级；16GB 卡是舒适线）。本目录已经把**数据、模型、打标、训练配置、云机脚本**准备好，上传到租来的 16GB GPU 机器即可开训。
+> 本地 GTX 750 Ti 2GB 不能训练（Anima 需要 bf16，实测峰值 ~11GB 级；16GB 卡是底线，24GB 更稳）。本目录已经把**数据、模型、打标、训练配置、云机脚本**准备好；AutoDL 上从本地数据盘 `/root/autodl-tmp/tsukiyo_run` 运行，文件存储只放压缩包与备份（见 [docs/autodl_deployment.md](docs/autodl_deployment.md)）。
 
 ## 已完成内容
 
@@ -13,58 +13,48 @@
 | 原始原图（435 张） | `data/00_raw_original/` | 图片页 `Download original`；无该链接的页面回退到页面主图 `#img`（`xres=org` 即原图）；下载清单/校验见 `data/.state/ehentai_originals_manifest.json` |
 | 训练图集 | `data/01_dataset/` | 统一重命名 `tsukiyo_001.ext …`，保留原格式；逐张同名 `.txt` 字幕 |
 | 字幕 | `data/01_dataset/tsukiyo_*.txt` | WD14 EVA02-Large v3 自动打标（general 标签，阈值 0.35，最多 40 个，去角色/分级标签），首词固定 `tsukiyo_style` |
-| 数据集配置 | `data/training/dataset.toml` | resolution 1024×1024，bucket 512–1536 step 64，batch 1，`num_repeats=1`，`caption_dropout_rate=0.05`，`shuffle_caption=false` |
+| 数据集配置 | `data/training/dataset.toml` | resolution 1024×1024（整数），bucket 512–1536 step 64，batch 1，`num_repeats=1`，`shuffle_caption=false`；`caption_dropout_rate` 已移除（与 `--cache_text_encoder_outputs` 冲突） |
 | 统计/报告 | `data/01_dataset/_dataset_stats.json`、`_tag_report.csv`、`_tag_freq.txt` | 分辨率、方向、重复、打标结果 |
 | 官方 Anima 训练三件套 | `models/diffusion_models/anima-base-v1.0.safetensors`<br>`models/text_encoders/qwen_3_06b_base.safetensors`<br>`models/vae/qwen_image_vae.safetensors` | SHA256 已校验，与 HF `circlestone-labs/Anima` 一致 |
 | WAI-ANIMA v1.0（出图/测试用） | `models/diffusion_models/WAI-ANIMA1.safetensors` | 与 Civitai 2544636 / version 2983680 的 `WAI-ANIMA1.safetensors` SHA256 一致 |
 | WD14 打标模型 | `models/wd14/model.onnx`、`selected_tags.csv` | 仅重新打标时需要；训练不需要 |
 | 训练入口 | `scripts/train_anima_lora.sh` + `configs/train.env` | 官方 `kohya-ss/sd-scripts` 的 `anima_train_network.py`（不是 SDXL 的脚本） |
-| 云机一键初始化 | `scripts/cloud_bootstrap.sh`、`scripts/setup_sd_scripts.sh` | 检查 PyTorch≥2.5/CUDA → 装 sd-scripts 依赖 → 从 hf-mirror 下模型（校验 SHA256）→ 预检 |
+| 云机一键初始化 | `scripts/cloud_bootstrap.sh`、`scripts/setup_sd_scripts.sh` | 本地盘/空间检查 → PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts 与依赖 → 从 hf-mirror 下模型（校验 SHA256）→ 全量预检失败即停；默认跳过 WAI |
+| AutoDL 适配 | `scripts/autodl_*.sh`、`docs/autodl_deployment.md` | 本地盘守卫、HF/TMP 缓存到数据盘、每 epoch 同步 outputs 回文件存储、可选自动关机、代码包打包脚本 |
 | 预检 | `scripts/verify_assets.py` | 校验 435 张图、字幕、模型大小/SHA256、dataset.toml |
 
-## 云端开训（推荐 Featurize A4000 16GB / AutoDL 4080 16GB）
+## 云端开训（AutoDL 适配）
 
-镜像选带 **PyTorch ≥ 2.5 + CUDA 12**、支持 **bf16** 的实例；16GB 显存足够（A4000 16GB 约 ¥0.94/时）。
+> 依据 2026-12-28 全量读取的 AutoDL 帮助文档（93 页）适配；完整检查清单见 [docs/autodl_deployment.md](docs/autodl_deployment.md)。**先 1 epoch 冒烟，再上 10 epoch；不要直接全量开跑。**
 
-1. 上传项目：只需要 `scripts/`, `configs/`, `docs/`, `data/01_dataset/`, `data/training/`（`data/00_raw_original/` 是源备份，不必传；`models/` 可不传，云上自动下）。例如 Windows 上用 tar 排除大目录：
-   ```powershell
-   tar.exe -czf anima-style-lora-upload.tar.gz --exclude=data/00_raw_original --exclude=models --exclude=data/.state --exclude=outputs --exclude=vendor .
-   ```
-   （`data/01_dataset` 约 1.2GB，打包后仍约 1GB；如果平台上传慢，可只传图集和字幕。）
-2. 进入项目目录，一键准备：
-   ```bash
-   bash scripts/cloud_bootstrap.sh
-   ```
-   它会：校验 GPU/PyTorch → `git clone` sd-scripts（直连失败自动走 `ghproxy.net` 镜像）→ `pip install -r requirements.txt` → 从 `hf-mirror.com` 并行下 3 个官方模型 + WAI-ANIMA 并校验 SHA256 → 跑 `verify_assets.py`。
-3. 开始训练并产出评测图（10 epoch 全笛卡尔积）：
-   ```bash
-   EPOCHS=10 bash scripts/run_epoch_comparison.sh
-   ```
-   每完成一个 epoch 立刻生成该 epoch 的 48 张全组合图（见下文「Epoch 0–10 对比实验流程」）。如只训练不逐轮出图，可用 `SNAPSHOT_EPOCH_CKPT=1 bash scripts/train_anima_lora.sh`；其等价核心命令：
-   ```bash
-   accelerate launch --num_processes 1 --num_machines 1 --num_cpu_threads_per_process 1 \
-     vendor/sd-scripts/anima_train_network.py \
-     --pretrained_model_name_or_path models/diffusion_models/anima-base-v1.0.safetensors \
-     --qwen3 models/text_encoders/qwen_3_06b_base.safetensors \
-     --vae models/vae/qwen_image_vae.safetensors \
-     --dataset_config data/training/dataset.toml \
-     --output_dir outputs/tsukiyo_style_lora \
-     --output_name tsukiyo_style_anima_v1 \
-     --save_model_as safetensors \
-     --network_module networks.lora_anima \
-     --network_dim 16 --network_alpha 8 --network_train_unet_only \
-     --learning_rate 1e-4 --optimizer_type AdamW8bit --lr_scheduler constant \
-     --timestep_sampling sigmoid --discrete_flow_shift 1.0 \
-     --max_train_epochs 10 --save_every_n_epochs 1 \
-     --mixed_precision bf16 --gradient_checkpointing \
-     --cache_latents --cache_text_encoder_outputs \
-     --vae_chunk_size 64 --vae_disable_cache --qwen_image_vae_2d \
-     --attn_mode torch --seed 42 \
-     --max_data_loader_n_workers 2 --persistent_data_loader_workers
-   ```
-4. 产出：`outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors` … `-000010.safetensors`（主入口逐 epoch 快照，epoch 1–10 都有编号文件）；无编号的 `tsukiyo_style_anima_v1.safetensors` 是最后 epoch 的副本；续训时用 `--resume` 指向 `*-state` 状态目录（详见下文）。
+关键约束（官方文档）：
+- `/root/autodl-fs`：网络共享存储，可靠、实例释放后仍在，但 IO 一般、小文件慢、20GB 内免费（超出 ¥0.01/GB/日），**只放压缩包/代码包/输出备份**，不在上面解压或训练；账号连续 3 个月未登录或欠费 >50 元会被清空。
+- `/root/autodl-tmp`：本地数据盘，默认 50GB 免费、快，但无冗余、不承诺可靠性；**训练工作目录、模型、数据集、输出都放这里**；付费扩容约 ¥0.0066/GB/日，关机也计到缩容/释放。
+- 普通容器连续关机 **15 天**释放并清空全部数据，不可恢复；训练完点“关机”（保留数据 15 天、停止 GPU 计费），别点“释放”。
+- 按量计费从开机到关机按秒计（最低 0.01 元），**GPU 空转也计费**；无卡模式 ¥0.1/小时（不是免费，且会释放 GPU）。3090 24GB 是官方“性价比首选”，参考约 ¥1.7/小时，以控制台实时价/会员价为准。
+- **合规红线**：AutoDL 服务协议 4.2.7 禁止散布淫秽、色情内容，4.3.1 禁止侵害知识产权，6.1/6.2 要求数据合法且有授权；5.3 规定违规可封号、终止服务，预缴费用可作违约金、数据可被清空。LUKS 只防静态泄露、不等于合规；**本 AutoDL 流程只跑有权使用且平台合规的数据，Pixiv 补充 LUKS 不进入 AutoDL 流程**（见文末）。
 
-**时间/成本估算**：435 张 × 10 epoch = 4350 step；按官方 RTX PRO 6000 约 0.85 s/step，以及 A4000 16GB torch attention 约 1.5–2.5 s/step 估算，训练约 2–3 小时；另加 488 张评测图（按单张实测耗时估算：若 20 秒/张约 +2.7 小时）；按 ¥0.94/时训练本身约 ¥2–3（不含出图/开机/上传）。
+镜像选带 **PyTorch 2.5.1 + Python 3.12 + CUDA 12.4** 的 AutoDL 镜像；GPU 选 **3090 24GB ×1**（备选 4090 24GB；A4000 16GB 是底线、可能 OOM）。在本地先用 `bash scripts/make_cloud_bundle.sh` 重打代码包并覆盖上传到文件存储（旧的 `anima_train_bundle.tar.gz` 是修复前脚本，别再用）；数据集用已上传的加密包 `tsukiyo_dataset_encrypted.7z` 单独带过去。实例内（JupyterLab 终端或 `screen`/`tmux`）：
+
+```bash
+# 1) 本地盘工作目录 + 解压最新代码包
+mkdir -p /root/autodl-tmp/tsukiyo_run /root/autodl-tmp/cache
+cd /root/autodl-tmp/tsukiyo_run
+tar -xzf /root/autodl-fs/anima_train_bundle.tar.gz -C /root/autodl-tmp/tsukiyo_run
+# 2) 解密解压 tsukiyo_dataset_encrypted.7z 到本地盘，确认 data/01_dataset 与 data/training/dataset.toml 就位
+# 3) 一键检查环境/装固定 commit sd-scripts/下三件套模型/全量预检（失败即停；默认跳过可选 WAI）
+bash scripts/cloud_bootstrap.sh
+# 4) 先 1 epoch 冒烟（包含 baseline + 权重扫描；每 epoch 输出自动同步到文件存储）
+EPOCHS=1 bash scripts/autodl_run_epoch_comparison.sh
+# 5) 确认无 OOM/能存盘/能出图后，再续跑满 10 epoch；AUTO_SHUTDOWN=1 成功后自动关机
+EPOCHS=10 AUTO_SHUTDOWN=1 bash scripts/autodl_run_epoch_comparison.sh
+```
+
+- `scripts/autodl_run_epoch_comparison.sh` 会拒绝在 `/root/autodl-fs` 或 30GB 系统盘运行，自动把 `HF_HOME`/`TMPDIR` 指到 `/root/autodl-tmp/cache`，检查本地盘余量，每个 epoch 及结束时把 `outputs/` 同步到 `/root/autodl-fs/tsukiyo_outputs/`（可用 `AUTODL_SYNC_DEST` 改，不删除目标已有文件）；失败时即使没开自动关机也会尝试把已有输出同步回去。
+- `scripts/cloud_bootstrap.sh` 先跑 `verify_assets.py --dataset-only` 再下载模型；默认只下三件套（约 5.6GB），WAI-ANIMA1 需 `INCLUDE_WAI=1`；末尾全量 `verify_assets.py` 失败直接退出，不带着错误配置开卡训练。
+- 产出：`outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors` … `-000010.safetensors`（逐 epoch 快照）；评测图/拼图/488 格 `cartesian_report.json` 在 `outputs/samples/`；中断复原见下文。核心逐 epoch 脚本仍是 `scripts/run_epoch_comparison.sh`，但 AutoDL 上建议始终走 `autodl_run_epoch_comparison.sh`。
+
+**时间/成本估算**：不要沿用旧固定估算。435 张 × 10 epoch = 4350 step，另加 488 张评测图（8 基线 + 10×48；出图可能占大头）；先在 1 epoch 冒烟里记录真实 `s/it` 与单张出图耗时，再按 3090 实时时价（参考 ¥1.7/h）估算总费用。无卡模式 ¥0.1/h，不能用于 GPU 训练。
 
 ## 可调参数（`configs/train.env`）
 
@@ -74,15 +64,15 @@
 - `BLOCKS_TO_SWAP`（默认 0）：实在 OOM 才设 >0（CPU↔GPU 换块，会变慢）。
 - `QWEN_IMAGE_VAE_2D=1`：官方推荐的 2D VAE 路径，缓存更快、VAE 峰值显存约 1/3。
 - `ATTN_MODE`（默认 torch）：不额外装 xformers/flash-attn；想更快可在装好 `flash-attn` 后改 `flash`。
-- 重打标/改标注：`python scripts/tag_wd14.py`（本地已装 onnxruntime；改阈值 `--threshold`/`--max-tags`）；**改了 `data/training/dataset.toml` 的 caption_dropout_rate 需删除旧缓存重新训练**（脚本默认 `--cache_latents`/`--cache_text_encoder_outputs`，没有落盘缓存，主要影响下次启动）。
+- 重打标/改标注：`python scripts/tag_wd14.py`（本地已装 onnxruntime；改阈值 `--threshold`/`--max-tags`）。当前 `dataset.toml` 已移除 `caption_dropout_rate`（与 `--cache_text_encoder_outputs` 冲突），改 dataset.toml 后建议重新跑预检再训练。
 
 ## 重要注意事项
 
 - **必须 bf16**：fp16 在 Anima 上会 NaN；`--fp8_base` 对 Anima 不支持（会被脚本忽略/警告）。
-- `--cache_text_encoder_outputs` 与 `shuffle_caption`、`caption_tag_dropout_rate`、`token_warmup_step` 互斥；本项目的 `dataset.toml` 已设 `shuffle_caption=false`、不使用 tag dropout。`caption_dropout_rate` 官方明确支持与缓存同用。
+- `--cache_text_encoder_outputs` 与 `shuffle_caption`、`caption_tag_dropout_rate`、`token_warmup_step`、`caption_dropout_rate>0` 互斥；本项目 `dataset.toml` 已设 `shuffle_caption=false` 且移除了 `caption_dropout_rate`（预检脚本会拦截 >0 的配置）。
 - 训练用 `anima_train_network.py` + `--network_module networks.lora_anima`，**不是** SDXL/Illustrious 的 `sdxl_train_network.py`。
 - 出图验证：ComfyUI 用 Anima 工作流加载 `anima-base-v1.0.safetensors`（或 `WAI-ANIMA1.safetensors`）+ Qwen3 TE + Qwen-Image VAE，挂 `outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1.safetensors`，提示词以 `tsukiyo_style, 1girl, solo, ...` 开头；若用 WAI-ANIMA 出图，验证风格泛化更直观。
-- 数据来源为 e-hentai 画师画集，仅用于个人本地/租卡训练，勿再分发原图或模型。
+- 数据来源为 e-hentai 画师画集，仅用于个人本地/自控环境/合规租卡训练，勿再分发原图或模型；在 AutoDL 上仅运行你有权使用且平台条款允许的数据（详见 AutoDL 合规说明）。
 - `data/00_raw_original/` 原图保留不动；`data/01_dataset/` 是训练用规范化副本（去重/跳过损坏/过小图，详见 `_dataset_stats.json`）。
 - 本机（Windows）仅完成数据/模型准备，未在本地跑训练；本地验证脚本：`python scripts/verify_assets.py --skip-hash`。
 
@@ -91,9 +81,9 @@
 固定评测提示词在 `configs/eval_prompts.txt`（4 个 prompt × 2 个 seed = 8 条 prompt/seed，832×1216，30 步，guidance 4.5，flow_shift 5.0），每次都用同一套 prompt/seed 生成，便于对比无 LoRA（epoch 00）与 epoch 1–10 的差异。
 
 ```bash
-# 在云端项目根目录、已装好 sd-scripts 依赖后执行；输出 epoch 1–10 的
-# tsukiyo_style_anima_v1-000001.safetensors ... -000010.safetensors
-EPOCHS=10 bash scripts/run_epoch_comparison.sh
+# AutoDL 上从 /root/autodl-tmp/tsukiyo_run 执行（wrapper 自动同步输出回文件存储）
+# 先跑 1 epoch 冒烟：EPOCHS=1 bash scripts/autodl_run_epoch_comparison.sh
+EPOCHS=10 bash scripts/autodl_run_epoch_comparison.sh
 ```
 
 脚本会自动化：先生成 epoch 00（无 LoRA 基线，8 张）→ 第 1 个 epoch 训练完成后生成 epoch_01 的 48 张全组合图 → 用 `--save_state`/`--resume` 续训第 2…10 个 epoch，每完成一个 epoch 立刻生成该 epoch 的 48 张全组合图 → 输出拼图 `outputs/samples/epoch_00-10_compare.jpg`。
@@ -109,7 +99,7 @@ EPOCHS=10 bash scripts/run_epoch_comparison.sh
 
 ### 中断复原（断点续跑）
 
-SSH 断开、Ctrl-C 或机器重启后，**直接重新执行 `EPOCHS=10 bash scripts/run_epoch_comparison.sh` 即可**，不要删除 `outputs/tsukiyo_style_lora/*-state`、`*-state.prev` 或已经生成的编号 checkpoint。脚本会自动：
+SSH 断开、Ctrl-C 或机器重启后，**在 AutoDL 上直接重新执行 `EPOCHS=10 bash scripts/autodl_run_epoch_comparison.sh`（本地/自控环境用 `EPOCHS=10 bash scripts/run_epoch_comparison.sh`）即可**，不要删除 `outputs/tsukiyo_style_lora/*-state`、`*-state.prev` 或已经生成的编号 checkpoint。脚本会自动：
 
 - 校验编号 checkpoint（safetensors 头/数据长度 + `ss_epoch` 匹配）→ 通过就跳过该 epoch 训练；
 - 训练中断在 epoch 1 → 从头重跑；中断在 epoch e≥2 → 校验 `*-state/train_state.json` 的 `current_epoch == e-1` 后 `--resume` 继续；state 写入中断时回退到 `*-state.prev` 备份；
@@ -149,9 +139,11 @@ bash scripts/generate_anima_samples.sh outputs/samples/epoch_01/weights/w_1.00 o
 
 逐 epoch 续训时，`RESUME` 指向的 `*-state` 目录恢复 model / optimizer / LR scheduler / Python、torch、CUDA、numpy RNG 状态；`INITIAL_EPOCH` 指定本次训练的 epoch 序号（1-based），`SNAPSHOT_EPOCH_CKPT=1` 会生成该 epoch 的 `*-00000e.safetensors`。只把上一轮 LoRA 权重作为 `--network_weights` 继续训练不等价，因为优化器动量、LR 调度器和随机状态会重置。
 
-样本目录：10 epoch 全笛卡尔积共 488 张，约 0.8–1.2 GB，下载到本地后可直接删除云端 `outputs/samples/` 临时目录；模型检查点和训练 state 保留在云端，方便继续加 epoch。
+样本目录：10 epoch 全笛卡尔积共 488 张，约 0.8–1.2 GB；训练 wrapper 会把 `outputs/` 镜像到 `/root/autodl-fs/tsukiyo_outputs/`，确认本地下载/备份完成后才考虑清理云端临时目录；训练检查点和 state 保留在云端（关机后数据保留 15 天），方便继续加 epoch。
 
-## Pixiv 补充数据（LUKS 镜像）
+## Pixiv 补充数据（LUKS 镜像，仅本地/自控环境）
+
+> **AutoDL 合规红线（2026-12-28 全量读官方文档后补）**：AutoDL 服务协议 4.2.7 禁止散布淫秽、色情内容，4.3.1 禁止侵害知识产权，6.1/6.2 要求上传数据合法且有授权，5.3 规定违规可封号/终止服务、预缴费用可作违约金并清空数据。LUKS 只防静态泄露，不等于平台合规。**本项目的 AutoDL 适配流程默认不把此 LUKS 镜像解开或并入训练集**；只在本地/自控 GPU 环境使用；已上传到 AutoDL 文件存储的 `tsukiyo_pixiv_supplement_luks.img` 请自行评估是否删除。
 
 Pixiv 用户 8968（月夜）公开作品原图作为补充数据，不混入现有 435 张 `data/00_raw_original/`，单独封装在：
 

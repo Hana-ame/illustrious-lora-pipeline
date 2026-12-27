@@ -1,13 +1,34 @@
 #!/usr/bin/env bash
-# Cloud GPU machine bootstrap: check torch/CUDA, install sd-scripts, download models from hf-mirror, verify.
-# Run from project root: bash scripts/cloud_bootstrap.sh
+# Cloud GPU machine bootstrap: check torch/CUDA, dataset preflight, install sd-scripts, download models, verify.
+# Intended to run from the AutoDL LOCAL data disk, e.g. /root/autodl-tmp/tsukiyo_run:
+#   cd /root/autodl-tmp/tsukiyo_run && bash scripts/cloud_bootstrap.sh
+#
+# AutoDL notes (official docs 2026-12-28):
+#   - Do NOT run from /root/autodl-fs (slow network storage, 20GB free) or from the 30GB system disk.
+#   - All models / outputs go under the local data disk; HF/TMP caches are redirected there too.
+#   - Dataset preflight runs BEFORE any multi-GB model download so a broken bundle fails fast.
+#   - Optional WAI-ANIMA1 (4.2GB, only for comparison) is skipped by default; set INCLUDE_WAI=1 to fetch it.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_DIR"
 
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/autodl_env.sh"
+autodl_assert_local_project "$PROJECT_DIR" || exit 3
+autodl_print_storage_hint
+autodl_check_free_gb "$PROJECT_DIR" "${AUTODL_BOOTSTRAP_MIN_FREE_GB:-12}" || exit 4
+
 HF_BASE="${HF_ENDPOINT:-https://hf-mirror.com}"
 PYTHON_BIN="${PYTHON_BIN:-python}"
+INCLUDE_WAI="${INCLUDE_WAI:-0}"
+
+# Optional AutoDL academic acceleration (GitHub/HuggingFace only); off by default so hf-mirror works normally.
+if [[ "${AUTODL_USE_TURBO:-0}" == "1" && -f /etc/network_turbo ]]; then
+  # shellcheck disable=SC1091
+  source /etc/network_turbo
+  echo "[bootstrap] sourced /etc/network_turbo (AutoDL academic acceleration)"
+fi
 
 # 1) PyTorch >= 2.5 + CUDA check (bf16 mandatory)
 "$PYTHON_BIN" - <<'PY'
@@ -22,10 +43,13 @@ if tuple(int(x) for x in torch.__version__.split('+')[0].split('.')[:2]) < (2, 5
     raise SystemExit("[bootstrap] PyTorch < 2.5: Anima training can produce NaN; use an image with PyTorch >= 2.5")
 PY
 
-# 2) sd-scripts + Python deps
+# 2) Fail fast on dataset/config before spending time on downloads.
+"$PYTHON_BIN" scripts/verify_assets.py --dataset-only
+
+# 3) sd-scripts (pinned commit by default) + Python deps
 bash "$SCRIPT_DIR/setup_sd_scripts.sh"
 
-# 3) Models (download on cloud; hf-mirror is fast on Linux servers)
+# 4) Models (download on cloud into the local project dir; hf-mirror is fast on Linux servers)
 download_one() {
   local url="$1" out="$2" size="$3" sha="$4" label="$5"
   mkdir -p "$(dirname "$out")"
@@ -53,12 +77,26 @@ P2=$!
 download_one "$HF_BASE/circlestone-labs/Anima/resolve/main/split_files/vae/qwen_image_vae.safetensors" \
   "$PROJECT_DIR/models/vae/qwen_image_vae.safetensors" 253806246 a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f "Qwen-Image VAE" &
 P3=$!
-download_one "$HF_BASE/LarryAIDraw/WAI-ANIMA1/resolve/main/WAI-ANIMA1.safetensors" \
-  "$PROJECT_DIR/models/diffusion_models/WAI-ANIMA1.safetensors" 4182233976 9d5a1e1393c2978d6a979fab38fb0dee00bc2a94e354196c9f3cf2f6f56d5fbf "WAI-ANIMA v1.0 test base (optional)" &
-P4=$!
-wait "$P1" "$P2" "$P3" "$P4"
+for pid in "$P1" "$P2" "$P3"; do wait "$pid"; done
+if [[ "$INCLUDE_WAI" == "1" ]]; then
+  download_one "$HF_BASE/LarryAIDraw/WAI-ANIMA1/resolve/main/WAI-ANIMA1.safetensors" \
+    "$PROJECT_DIR/models/diffusion_models/WAI-ANIMA1.safetensors" 4182233976 9d5a1e1393c2978d6a979fab38fb0dee00bc2a94e354196c9f3cf2f6f56d5fbf "WAI-ANIMA v1.0 test base (optional)" &
+  P4=$!
+  wait "$P4"
+else
+  echo "[bootstrap] skipping optional WAI-ANIMA1 (set INCLUDE_WAI=1 to download; not needed for training)"
+fi
 
-# 4) Preflight
-"$PYTHON_BIN" scripts/verify_assets.py --dataset-only
-"$PYTHON_BIN" scripts/verify_assets.py --skip-hash || echo "[bootstrap] WARN: verify_assets reported issues above (see messages)"
-echo "[bootstrap] done. Start training: bash scripts/train_anima_lora.sh"
+# 5) Full preflight: model hashes + dataset/config. Fail hard; never continue to paid training on warnings.
+if [[ "${SKIP_MODEL_HASH:-0}" == "1" ]]; then
+  echo "[bootstrap] SKIP_MODEL_HASH=1: size-only model check"
+  "$PYTHON_BIN" scripts/verify_assets.py --skip-hash
+else
+  "$PYTHON_BIN" scripts/verify_assets.py
+fi
+echo "[bootstrap] done (preflight OK)."
+echo "[bootstrap] next: smoke test 1 epoch first (local disk, outputs auto-synced to file storage):"
+echo "[bootstrap]   EPOCHS=1 bash scripts/autodl_run_epoch_comparison.sh"
+echo "[bootstrap] then full 10 epochs / resume:"
+echo "[bootstrap]   EPOCHS=10 bash scripts/autodl_run_epoch_comparison.sh"
+echo "[bootstrap] add AUTO_SHUTDOWN=1 to auto power off after a successful run (and AUTO_SHUTDOWN_ON_ERROR=1 on failure)."
