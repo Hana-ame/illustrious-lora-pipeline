@@ -101,11 +101,11 @@ EPOCHS=10 bash scripts/autodl_run_epoch_comparison.sh
 
 SSH 断开、Ctrl-C 或机器重启后，**在 AutoDL 上直接重新执行 `EPOCHS=10 bash scripts/autodl_run_epoch_comparison.sh`（本地/自控环境用 `EPOCHS=10 bash scripts/run_epoch_comparison.sh`）即可**，不要删除 `outputs/tsukiyo_style_lora/*-state`、`*-state.prev` 或已经生成的编号 checkpoint。脚本会自动：
 
-- 校验编号 checkpoint（safetensors 头/数据长度 + `ss_epoch` 匹配）→ 通过就跳过该 epoch 训练；
-- 训练中断在 epoch 1 → 从头重跑；中断在 epoch e≥2 → 校验 `*-state/train_state.json` 的 `current_epoch == e-1` 后 `--resume` 继续；state 写入中断时回退到 `*-state.prev` 备份；
+- 校验编号 checkpoint（safetensors 头/连续 data_offsets/数据长度 + `ss_epoch` 匹配）→ 通过就跳过该 epoch 训练；
+- 训练中断在 epoch 1 → 从头重跑（旧的 state 与 `.prev` 备份一起移到 `.stale`）；中断在 epoch e≥2 → 校验 state 目录（`train_state.json` 的 `current_epoch == e-1`，且 `model.safetensors`、`optimizer.bin`、`scheduler.bin`、`random_states_0.pkl` 均存在且未截断）后 `--resume` 继续；state 写入中断时从 `*-state.prev` 原子恢复；备份 state 时先复制到临时目录校验通过再原子替换，且不会覆盖已经有效的备份；
 - 训练完成但编号快照缺失 → 用无编号 `<output_name>.safetensors`（校验 `ss_epoch == e`）原子补回；
-- 样本目录中 8 个 seed 完整 → 跳过；不完整 → 清空该目录后重生成，避免重复 seed；
-- 末尾重建拼图和 488 格笛卡尔积报告；`outputs/.run_epoch_comparison.lock` 防止两个主入口同时跑。
+- 样本目录中 8 个 seed 齐全、每张图片都能用 Pillow 完整解码且尺寸为 832×1216 → 跳过；缺图/截断/尺寸不符/重复 → 清空该目录后重生成，避免重复 seed；
+- 末尾重建拼图和 488 格笛卡尔积报告（拼图失败会直接报错，不再静默继续）；`outputs/.run_epoch_comparison.lock` 防两个主入口同时跑，锁 fd 不会被子进程继承；只在 `LR_SCHEDULER=constant` 时允许逐 epoch 续训（其它调度器会丢调度进度，直接拒绝运行）。
 
 主轴完成后，可选超参探索（学习率、LoRA dim/alpha、调度器、caption dropout）见 `FROM_SCRATCH.md` 第 7.5 节。
 
@@ -124,7 +124,7 @@ python scripts/make_weight_grid.py outputs/samples
 python scripts/check_sweep_cartesian.py outputs/samples
 ```
 
-`check_sweep_cartesian.py` 会按 active 配置检查完整笛卡尔积：`epoch_00_baseline` 对应 `eval_prompts.txt` 全部 8 个 seed；每个 `epoch_XX/weights/w_XX` 都对应 `eval_prompts.txt` 全部 8 个 seed（6 个权重全查）；10 epoch 共 488 格。缺失、重复、多余图片/目录、无法解析 seed 的文件都会报 FAIL，并写 `outputs/samples/cartesian_report.json`；`run_epoch_comparison.sh` 末尾也会自动跑一次。
+`check_sweep_cartesian.py` 会按 active 配置检查完整笛卡尔积：`epoch_00_baseline` 对应 `eval_prompts.txt` 全部 8 个 seed；每个 `epoch_XX/weights/w_XX` 都对应 `eval_prompts.txt` 全部 8 个 seed（6 个权重全查）；10 epoch 共 488 格。缺失、重复、多余图片/目录、无法解析 seed、空文件/截断/无法解码或尺寸不符的图片都会报 FAIL，并写 `outputs/samples/cartesian_report.json`；`run_epoch_comparison.sh` 末尾也会自动跑一次。
 
 也可以单独运行：
 

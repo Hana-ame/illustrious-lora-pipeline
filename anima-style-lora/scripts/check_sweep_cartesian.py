@@ -17,6 +17,11 @@ import re
 import sys
 from pathlib import Path
 
+try:
+    from PIL import Image
+except ImportError:  # pragma: no cover - Pillow is required on the training/inference machine
+    Image = None
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 IMG_EXTS = (".png", ".jpg", ".jpeg", ".webp")
 DEFAULT_WEIGHTS = "0.2 0.4 0.6 0.8 1.0 1.2"
@@ -80,7 +85,7 @@ def parse_prompt_file(path: Path):
     for s in specs:
         if s["seed"] in by_seed:
             errors.append(
-                f"duplicate seed {s['seed']} in {path} (P{by_seed[s['seed']]['line']} and line {s['line']})"
+                f"duplicate seed {s['seed']} in {path} ({by_seed[s['seed']]['label']} and line {s['line']})"
             )
         else:
             by_seed[s["seed"]] = s
@@ -96,9 +101,32 @@ def norm(w):
     return f"{w:.2f}"
 
 
-def scan_cell(path: Path, expected_seeds, epoch, kind, weight):
+def image_file_error(path: Path, spec=None):
+    """Return None if image is a readable full image matching spec size, else error string."""
+    if Image is None:
+        return "Pillow is not installed; cannot validate generated images"
+    try:
+        if path.stat().st_size <= 0:
+            return "empty file (0 bytes)"
+        # verify() checks container/CRC; reopen + load() decodes pixel data to catch truncation.
+        with Image.open(path) as im:
+            im.verify()
+        with Image.open(path) as im:
+            im.load()
+            if spec is not None:
+                want = (spec["width"], spec["height"])
+                if im.size != want:
+                    return f"image size {im.size[0]}x{im.size[1]} != expected {want[0]}x{want[1]}"
+    except Exception as e:  # Pillow raises many exception types for corrupt/truncated images
+        return f"unreadable/truncated image: {e}"
+    return None
+
+
+def scan_cell(path: Path, specs, epoch, kind, weight):
     """Scan one expected directory; return (cells, missing_dir)."""
     cells = []
+    expected_seeds = [s["seed"] for s in specs]
+    spec_by_seed = {s["seed"]: s for s in specs}
     if not path.is_dir():
         for seed in expected_seeds:
             cells.append({
@@ -119,23 +147,33 @@ def scan_cell(path: Path, expected_seeds, epoch, kind, weight):
         if seed is None:
             unparsed.append(p.name)
         else:
-            found.setdefault(seed, []).append(p.name)
+            found.setdefault(seed, []).append((p, p.name))
 
     for seed in expected_seeds:
-        names = found.pop(seed, [])
+        entries = found.pop(seed, [])
+        names = [name for _, name in entries]
+        note = ""
         if not names:
             status = "missing"
-        elif len(names) == 1:
-            status = "ok"
-        else:
+        elif len(names) > 1:
             status = "duplicate"
-        cells.append({
+        else:
+            err = image_file_error(entries[0][0], spec_by_seed[seed])
+            if err:
+                status = "corrupt"
+                note = err
+            else:
+                status = "ok"
+        cell = {
             "epoch": epoch, "kind": kind, "weight": weight,
             "seed": seed, "status": status, "files": names,
-        })
+        }
+        if note:
+            cell["note"] = note
+        cells.append(cell)
 
-    for seed, names in sorted(found.items()):
-        for name in names:
+    for seed, entries in sorted(found.items()):
+        for _, name in entries:
             cells.append({
                 "epoch": epoch, "kind": kind, "weight": weight,
                 "seed": seed, "status": "unexpected", "files": [name],
@@ -197,7 +235,7 @@ def main():
     if not args.skip_baseline:
         base_dir = root / "epoch_00_baseline"
         expected_dirs_under_root.add(base_dir.name)
-        got, md = scan_cell(base_dir, full_seeds, 0, "baseline", None)
+        got, md = scan_cell(base_dir, full_specs, 0, "baseline", None)
         cells.extend(got)
         if md:
             missing_dirs.append(md)
@@ -212,7 +250,7 @@ def main():
         for w in weights:
             w_label = norm(w)
             wdir = wroot / f"w_{w_label}"
-            got, md = scan_cell(wdir, full_seeds, e, "full_grid", w_label)
+            got, md = scan_cell(wdir, full_specs, e, "full_grid", w_label)
             cells.extend(got)
             if md:
                 missing_dirs.append(md)
@@ -243,6 +281,7 @@ def main():
         "duplicate": sum(1 for c in cells if c["status"] == "duplicate"),
         "unexpected": sum(1 for c in cells if c["status"] == "unexpected"),
         "unparsed": sum(1 for c in cells if c["status"] == "unparsed"),
+        "corrupt": sum(1 for c in cells if c["status"] == "corrupt"),
         "unexpected_dirs": len(unexpected_dirs),
         "missing_dirs": len(missing_dirs),
     }
@@ -252,6 +291,7 @@ def main():
         and summary["duplicate"] == 0
         and summary["unexpected"] == 0
         and summary["unparsed"] == 0
+        and summary["corrupt"] == 0
         and summary["unexpected_dirs"] == 0
         and summary["ok"] == summary["expected_cells"]
     )
@@ -292,7 +332,7 @@ def main():
     print(
         f"cells: expected={summary['expected_cells']} ok={summary['ok']} missing={summary['missing']} "
         f"duplicate={summary['duplicate']} unexpected={summary['unexpected']} unparsed={summary['unparsed']} "
-        f"unexpected_dirs={summary['unexpected_dirs']} missing_dirs={summary['missing_dirs']}"
+        f"corrupt={summary['corrupt']} unexpected_dirs={summary['unexpected_dirs']} missing_dirs={summary['missing_dirs']}"
     )
     if config_errors:
         print("config errors:")
@@ -306,6 +346,8 @@ def main():
                     print("  ... (more issues in JSON report)")
                     break
                 print(f"  [{c['status']}] epoch={c['epoch']:02d} kind={c['kind']} weight={c['weight']} seed={c['seed']} files={c['files']}")
+                if c.get("note"):
+                    print(f"    note: {c['note']}")
                 shown += 1
         for d in unexpected_dirs[:10]:
             print(f"  [unexpected_dir] {d}")

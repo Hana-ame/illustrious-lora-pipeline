@@ -3,8 +3,9 @@
 
 Uses the epoch x LoRA-weight-1.0 grid images under each epoch:
   epoch_00_baseline/                     (no LoRA)
-  epoch_XX/weights/w_1.0/                 (full eval prompt/seed set)
+  epoch_XX/weights/w_1.00/               (full eval prompt/seed set)
 Legacy fallback: epoch_XX/full_w_1.00/ or direct images in the epoch dir.
+Columns are ordered by seed parsed from filenames so every row aligns.
 """
 import os
 import re
@@ -25,8 +26,14 @@ if not EPOCH_DIRS:
     raise SystemExit(f"no epoch_* dirs under {ROOT}")
 
 
+def seed_from_name(p: Path):
+    """anima_minimal_inference.py saves as <timeflag>_<seed>.png."""
+    m = re.search(r"_(\d+)(?:_[^_]*)?\.(?:png|jpe?g|webp)$", p.name, re.IGNORECASE)
+    return int(m.group(1)) if m else None
+
+
 def images_in(d: Path):
-    # Full Cartesian layout: every weight dir (including 1.0) has all prompt/seed images.
+    # Full Cartesian layout: every weight dir (including 1.00) has all prompt/seed images.
     wdir = d / "weights" / REF_DIR
     candidates = []
     if wdir.is_dir():
@@ -36,14 +43,15 @@ def images_in(d: Path):
     candidates.append(d)
     for src in candidates:
         try:
-            imgs = sorted([
+            imgs = [
                 x for x in src.iterdir()
                 if x.is_file() and x.suffix.lower() in IMG_EXTS
-            ])
+            ]
         except (FileNotFoundError, NotADirectoryError):
             continue
         if imgs:
-            return imgs
+            # Sort by parsed seed so columns align across epochs even if save order/timestamps differ.
+            return sorted(imgs, key=lambda p: (seed_from_name(p) is None, seed_from_name(p) or 0, p.name))
     return []
 
 
@@ -91,5 +99,7 @@ for d in EPOCH_DIRS:
         epoch_nums.append(int(m.group(1)))
 last_epoch = max(epoch_nums) if epoch_nums else len(EPOCH_DIRS)
 out = ROOT / f"epoch_00-{last_epoch:02d}_compare.jpg"
-sheet.save(out, quality=92)
+tmp_out = out.with_name(out.name + ".tmp")
+sheet.save(tmp_out, format="JPEG", quality=92)
+os.replace(tmp_out, out)
 print(out)

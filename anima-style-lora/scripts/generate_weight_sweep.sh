@@ -27,6 +27,11 @@ else
   WEIGHTS="${WEIGHT_SWEEP:-0.2 0.4 0.6 0.8 1.0 1.2}"
 fi
 WEIGHTS="${WEIGHTS//,/ }"
+read -r -a WEIGHT_ARR <<< "$WEIGHTS"
+if [[ "${#WEIGHT_ARR[@]}" -eq 0 ]]; then
+  echo "[weight-sweep] ERROR: weight list is empty" >&2
+  exit 2
+fi
 PROMPTS_FILE="${WEIGHT_SWEEP_PROMPTS:-$PROJECT_DIR/configs/eval_prompts.txt}"
 CHECK_DIR="$PROJECT_DIR/scripts/check_dir_complete.py"
 PYTHON_BIN="${PYTHON_BIN:-python}"
@@ -42,10 +47,10 @@ if [[ ! -f "$PROMPTS_FILE" ]]; then
 fi
 
 mkdir -p "$OUT_DIR"
-printf '%s\n' $WEIGHTS > "$OUT_DIR/weights_requested.txt"
+printf '%s\n' "${WEIGHT_ARR[@]}" > "$OUT_DIR/weights_requested.txt"
 
-for w in $WEIGHTS; do
-  norm="$(printf '%.2f' "$w")"
+for w in "${WEIGHT_ARR[@]}"; do
+  norm="$(LC_ALL=C printf '%.2f' "$w")"
   wdir="$OUT_DIR/w_${norm}"
 
   if [[ -d "$wdir" ]] && "$PYTHON_BIN" "$CHECK_DIR" "$wdir" --prompts "$PROMPTS_FILE" --quiet; then

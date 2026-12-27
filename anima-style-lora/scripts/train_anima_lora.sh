@@ -97,11 +97,13 @@ if [[ -n "${INITIAL_EPOCH:-}" ]]; then
   ARGS+=(--initial_epoch "$INITIAL_EPOCH")
 fi
 
-echo "[train] launching: accelerate launch --num_processes 1 --num_machines 1 --num_cpu_threads_per_process 1 $TRAIN_SCRIPT ${ARGS[*]}"
-PYTHONUNBUFFERED=1 accelerate launch --num_processes 1 --num_machines 1 --num_cpu_threads_per_process 1 \
+echo "[train] launching: ${PYTHON_BIN:-python} -m accelerate.commands.launch --num_processes 1 --num_machines 1 --num_cpu_threads_per_process 1 $TRAIN_SCRIPT ${ARGS[*]}"
+PYTHONUNBUFFERED=1 "${PYTHON_BIN:-python}" -m accelerate.commands.launch \
+  --num_processes 1 --num_machines 1 --num_cpu_threads_per_process 1 \
   "$TRAIN_SCRIPT" "${ARGS[@]}"
 FINAL_LORA="$OUTPUT_DIR/${OUTPUT_NAME}.safetensors"
-EXPECTED_EPOCH="${INITIAL_EPOCH:-$MAX_TRAIN_EPOCHS}"
+STATE_DIR_OUT="$OUTPUT_DIR/${OUTPUT_NAME}-state"
+EXPECTED_EPOCH="$MAX_TRAIN_EPOCHS"
 if [[ ! -f "$FINAL_LORA" ]]; then
   echo "[train] ERROR: final LoRA not found after training: $FINAL_LORA" >&2
   exit 5
@@ -110,6 +112,17 @@ if ! "${PYTHON_BIN:-python}" "$PROJECT_DIR/scripts/check_epoch_artifact.py" chec
   echo "[train] ERROR: final LoRA is invalid or epoch mismatch: $FINAL_LORA (expected epoch $EXPECTED_EPOCH)" >&2
   exit 6
 fi
+if [[ "${SAVE_STATE:-0}" == "1" ]]; then
+  if ! "${PYTHON_BIN:-python}" "$PROJECT_DIR/scripts/check_epoch_artifact.py" state "$STATE_DIR_OUT" >/dev/null; then
+    echo "[train] ERROR: training state is invalid/incomplete after epoch $EXPECTED_EPOCH: $STATE_DIR_OUT" >&2
+    # Do not let a stale FINAL_LORA make the orchestrator accept this epoch:
+    # quarantine it so the next run retrains epoch $EXPECTED_EPOCH from the state backup.
+    mv -f -- "$FINAL_LORA" "${FINAL_LORA}.badstate.$$" || true
+    exit 8
+  fi
+fi
+# Flush trained weights and accelerate state before the orchestrator marks this epoch done.
+sync || true
 echo "[train] finished. LoRA: $FINAL_LORA"
 # sd-scripts does not save a numbered checkpoint for the final epoch (only the
 # unsuffixed last checkpoint); snapshot it atomically so resume can find it.

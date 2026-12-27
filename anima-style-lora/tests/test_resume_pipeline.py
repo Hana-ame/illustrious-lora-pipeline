@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""Resume-pipeline regression tests (no GPU required).
+
+Run on Linux/WSL/AutoDL (requires bash + Pillow):
+  python3 tests/test_resume_pipeline.py -v
+
+Covers:
+  - safetensors checkpoint header/offset/epoch validation
+  - accelerate state dir completeness (train_state.json + model/optimizer/scheduler/RNG)
+  - image decode/size validation in check_dir_complete.py and check_sweep_cartesian.py
+  - orchestrator fresh run, partial sample repair, SKIP_TRAIN, checkpoint restore
+  - state corruption after backup -> restore .prev -> retry current epoch
+  - LR_SCHEDULER guard
+"""
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from PIL import Image
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = PROJECT_ROOT / "scripts"
+PY = sys.executable
+
+
+def write_torch_zip(path: Path, payload: bytes = b"state") -> None:
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("archive/data.pkl", payload)
+
+
+def write_safetensors(path: Path, epoch=None, data_len=256, metadata_extra=None, bad_offsets=False):
+    # One F32 tensor named "t": 64 floats = 256 bytes.
+    shape = [data_len // 4]
+    end = data_len + (4 if bad_offsets else 0)
+    header = {"t": {"dtype": "F32", "shape": shape, "data_offsets": [0, end]}}
+    meta = dict(metadata_extra or {})
+    if epoch is not None:
+        meta["ss_epoch"] = str(epoch)
+    if meta:
+        header["__metadata__"] = meta
+    raw = json.dumps(header).encode("utf-8")
+    path.write_bytes(struct.pack("<Q", len(raw)) + raw + b"\0" * data_len)
+
+
+def write_state(state_dir: Path, epoch: int, corruption=None):
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "train_state.json").write_text(
+        json.dumps({"current_epoch": epoch, "current_step": 435}), encoding="utf-8"
+    )
+    write_safetensors(state_dir / "model.safetensors", epoch=None)
+    write_torch_zip(state_dir / "optimizer.bin")
+    write_torch_zip(state_dir / "scheduler.bin")
+    write_torch_zip(state_dir / "random_states_0.pkl")
+    if corruption == "missing_optimizer":
+        (state_dir / "optimizer.bin").unlink()
+    elif corruption == "bad_optimizer":
+        (state_dir / "optimizer.bin").write_bytes(b"PK\x03\x04" + b"x" * 100)
+    elif corruption == "truncated_model":
+        p = state_dir / "model.safetensors"
+        p.write_bytes(p.read_bytes()[:-10])
+    elif corruption == "bad_epoch":
+        (state_dir / "train_state.json").write_text(
+            json.dumps({"current_epoch": True, "current_step": 435}), encoding="utf-8"
+        )
+
+
+def make_png(path: Path, size=(64, 96), color="white"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", size, color).save(path, format="PNG")
+
+
+class ArtifactTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="resume_unit_"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_py(self, script, *args):
+        return subprocess.run(
+            [PY, str(SCRIPTS / script), *map(str, args)],
+            capture_output=True, text=True,
+        )
+
+    def test_checkpoint_validation(self):
+        good = self.tmp / "good.safetensors"
+        write_safetensors(good, epoch=1)
+        self.assertEqual(self.run_py("check_epoch_artifact.py", "checkpoint", good, "--epoch", "1").returncode, 0)
+        self.assertNotEqual(self.run_py("check_epoch_artifact.py", "checkpoint", good, "--epoch", "2").returncode, 0)
+
+        trunc = self.tmp / "trunc.safetensors"
+        data = good.read_bytes()
+        trunc.write_bytes(data[:-10])
+        self.assertNotEqual(self.run_py("check_epoch_artifact.py", "checkpoint", trunc, "--epoch", "1").returncode, 0)
+
+        bad_off = self.tmp / "bad_off.safetensors"
+        write_safetensors(bad_off, epoch=1, bad_offsets=True)
+        self.assertNotEqual(self.run_py("check_epoch_artifact.py", "checkpoint", bad_off, "--epoch", "1").returncode, 0)
+
+        bad_meta = self.tmp / "bad_meta.safetensors"
+        write_safetensors(bad_meta, epoch=None, metadata_extra={"ss_epoch": True})
+        self.assertNotEqual(self.run_py("check_epoch_artifact.py", "checkpoint", bad_meta, "--epoch", "1").returncode, 0)
+
+    def test_state_validation(self):
+        good = self.tmp / "state_good"
+        write_state(good, 2)
+        res = self.run_py("check_epoch_artifact.py", "state", good)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), "2")
+
+        for corruption in ("missing_optimizer", "bad_optimizer", "truncated_model", "bad_epoch"):
+            d = self.tmp / f"state_{corruption}"
+            write_state(d, 2, corruption=corruption)
+            self.assertNotEqual(
+                self.run_py("check_epoch_artifact.py", "state", d).returncode, 0,
+                f"state corruption {corruption} should fail validation",
+            )
+
+    def test_image_validation(self):
+        prompts = self.tmp / "prompts.txt"
+        prompts.write_text(
+            "# test table\n1girl --d 1101 --w 64 --h 96\n1girl --d 1102 --w 64 --h 96\n",
+            encoding="utf-8",
+        )
+        d = self.tmp / "imgs"
+        make_png(d / "mock_1101.png")
+        make_png(d / "mock_1102.png")
+        res = self.run_py("check_dir_complete.py", d, "--prompts", prompts, "--quiet")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+        # truncated/corrupt image with a valid filename must not be skipped
+        (d / "mock_1101.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"broken")
+        self.assertNotEqual(self.run_py("check_dir_complete.py", d, "--prompts", prompts, "--quiet").returncode, 0)
+
+        # wrong size
+        make_png(d / "mock_1101.png", size=(32, 32))
+        self.assertNotEqual(self.run_py("check_dir_complete.py", d, "--prompts", prompts, "--quiet").returncode, 0)
+
+        # zero-byte file
+        (d / "mock_1101.png").write_bytes(b"")
+        self.assertNotEqual(self.run_py("check_dir_complete.py", d, "--prompts", prompts, "--quiet").returncode, 0)
+
+    def test_sweep_checker_corrupt(self):
+        prompts = self.tmp / "prompts.txt"
+        prompts.write_text(
+            "1girl --d 1101 --w 64 --h 96\n1girl --d 1102 --w 64 --h 96\n",
+            encoding="utf-8",
+        )
+        root = self.tmp / "samples"
+        for seed in (1101, 1102):
+            make_png(root / "epoch_00_baseline" / f"mock_{seed}.png")
+            for w in ("w_0.20", "w_1.00"):
+                make_png(root / "epoch_01" / "weights" / w / f"mock_{seed}.png")
+        args = ["--prompts", prompts, "--weights", "0.2 1.0", "--epochs", "1", "--json", "-"]
+        res = self.run_py("check_sweep_cartesian.py", root, *args)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+        (root / "epoch_01" / "weights" / "w_1.00" / "mock_1102.png").write_bytes(b"broken")
+        res = self.run_py("check_sweep_cartesian.py", root, *args)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("corrupt=1", res.stdout)
+
+
+class OrchestratorTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="resume_orch_"))
+        self.proj = self.tmp / "proj"
+        (self.proj / "scripts").mkdir(parents=True)
+        (self.proj / "configs").mkdir(parents=True)
+        for name in (
+            "run_epoch_comparison.sh",
+            "generate_weight_sweep.sh",
+            "check_dir_complete.py",
+            "check_sweep_cartesian.py",
+            "check_epoch_artifact.py",
+            "make_weight_grid.py",
+            "make_epoch_grid.py",
+        ):
+            shutil.copy2(SCRIPTS / name, self.proj / "scripts" / name)
+
+        # Small synthetic eval table so the mock renderer is fast.
+        (self.proj / "configs" / "eval_prompts.txt").write_text(
+            "# synthetic prompts\n"
+            "1girl, white dress --d 1101 --w 64 --h 96\n"
+            "1girl, red ribbon --d 1102 --w 64 --h 96\n",
+            encoding="utf-8",
+        )
+        (self.proj / "configs" / "train.env").write_text(
+            'OUTPUT_DIR="${OUTPUT_DIR:-$PROJECT_DIR/outputs/lora}"\n'
+            'OUTPUT_NAME="${OUTPUT_NAME:-mock_lora}"\n'
+            'LR_SCHEDULER="${LR_SCHEDULER:-constant}"\n'
+            'WEIGHT_SWEEP="${WEIGHT_SWEEP:-0.2 1.0}"\n'
+            'WEIGHT_SWEEP_PROMPTS="${WEIGHT_SWEEP_PROMPTS:-$PROJECT_DIR/configs/eval_prompts.txt}"\n'
+            'REFERENCE_LORA_MULTIPLIER="${REFERENCE_LORA_MULTIPLIER:-1.0}"\n',
+            encoding="utf-8",
+        )
+        (self.proj / "scripts" / "train_anima_lora.sh").write_text(
+            '#!/usr/bin/env bash\n'
+            'set -euo pipefail\n'
+            'ROOT="$(cd "$(dirname "$0")/.." && pwd)"\n'
+            'cd "$ROOT"\n'
+            'PROJECT_DIR="$ROOT"\n'
+            'source "$ROOT/configs/train.env"\n'
+            'export OUTPUT_DIR OUTPUT_NAME\n'
+            'exec "${PYTHON_BIN:-python3}" "$ROOT/scripts/mock_train.py" "$@"\n',
+            encoding="utf-8",
+        )
+        (self.proj / "scripts" / "generate_anima_samples.sh").write_text(
+            '#!/usr/bin/env bash\n'
+            'set -euo pipefail\n'
+            'exec "${PYTHON_BIN:-python3}" "$(cd "$(dirname "$0")" && pwd)/mock_samples.py" "$@"\n',
+            encoding="utf-8",
+        )
+        self._write_mocks()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write_mocks(self):
+        mock_train = r'''#!/usr/bin/env python3
+import json, os, struct, sys, zipfile
+from pathlib import Path
+
+def write_zip(path, payload=b"state"):
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("archive/data.pkl", payload)
+
+def write_safetensors(path, epoch):
+    header = {"t": {"dtype": "F32", "shape": [64], "data_offsets": [0, 256]}, "__metadata__": {"ss_epoch": str(epoch)}}
+    raw = json.dumps(header).encode()
+    path.write_bytes(struct.pack("<Q", len(raw)) + raw + b"\0" * 256)
+
+def write_state(d, epoch, corrupt=False):
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "train_state.json").write_text(json.dumps({"current_epoch": epoch, "current_step": 435}))
+    write_safetensors(d / "model.safetensors", 0)
+    write_zip(d / "optimizer.bin")
+    write_zip(d / "scheduler.bin")
+    write_zip(d / "random_states_0.pkl")
+    if corrupt:
+        (d / "optimizer.bin").write_bytes(b"PK\x03\x04" + b"x" * 50)
+
+root = Path.cwd()
+out = Path(os.environ["OUTPUT_DIR"])
+name = os.environ["OUTPUT_NAME"]
+epoch = int(os.environ["MAX_TRAIN_EPOCHS"])
+resume = os.environ.get("RESUME", "")
+calls = root / "train_calls.txt"
+with calls.open("a") as f:
+    f.write(f"initial={os.environ.get('INITIAL_EPOCH','')} max={epoch} resume={bool(resume)}\n")
+state = out / f"{name}-state"
+if os.environ.get("MOCK_CRASH_ON_EPOCH") == str(epoch):
+    write_state(state, epoch, corrupt=True)
+    sys.exit(137)
+write_state(state, epoch)
+write_safetensors(out / f"{name}.safetensors", epoch)
+'''
+        mock_samples = r'''#!/usr/bin/env python3
+import os, re, sys
+from pathlib import Path
+from PIL import Image
+
+out = Path(sys.argv[1])
+out.mkdir(parents=True, exist_ok=True)
+prompts = os.environ.get("EVAL_PROMPTS") or str(Path.cwd() / "configs" / "eval_prompts.txt")
+for line in Path(prompts).read_text(encoding="utf-8").splitlines():
+    line = line.strip()
+    if not line or line.startswith("#"):
+        continue
+    seed = int(re.search(r"--d\s+(\d+)", line).group(1))
+    w = int(re.search(r"--w\s+(\d+)", line).group(1))
+    h = int(re.search(r"--h\s+(\d+)", line).group(1))
+    Image.new("RGB", (w, h), "white").save(out / f"mock_{seed}.png")
+'''
+        (self.proj / "scripts" / "mock_train.py").write_text(mock_train, encoding="utf-8")
+        (self.proj / "scripts" / "mock_samples.py").write_text(mock_samples, encoding="utf-8")
+
+    def run_orchestrator(self, **env_overrides):
+        env = os.environ.copy()
+        env["PYTHON_BIN"] = PY
+        env["PYTHONPATH"] = ""
+        env.update(env_overrides)
+        return subprocess.run(
+            ["bash", str(self.proj / "scripts" / "run_epoch_comparison.sh")],
+            cwd=self.proj, env=env, capture_output=True, text=True, timeout=120,
+        )
+
+    def train_calls(self):
+        p = self.proj / "train_calls.txt"
+        return p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+
+    def samples_root(self):
+        return self.proj / "outputs" / "samples"
+
+    def test_fresh_then_repair_skip_and_restore_checkpoint(self):
+        r = self.run_orchestrator(EPOCHS="2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.train_calls()), 2)
+        sr = self.samples_root()
+        report = json.loads((sr / "cartesian_report.json").read_text())
+        self.assertTrue(report["passed"], report["summary"])
+        self.assertEqual(report["summary"]["expected_cells"], 10)  # 2 baseline + 2*(2 weights * 2 seeds)
+        self.assertTrue((self.proj / "outputs/lora/mock_lora-000001.safetensors").is_file())
+        self.assertTrue((self.proj / "outputs/lora/mock_lora-000002.safetensors").is_file())
+        self.assertTrue((sr / "epoch_00-02_compare.jpg").is_file())
+
+        # Delete one sample and one baseline image: resume must not retrain but must repair them.
+        (sr / "epoch_02" / "weights" / "w_0.20" / "mock_1102.png").unlink()
+        (sr / "epoch_00_baseline" / "mock_1101.png").unlink()
+        r = self.run_orchestrator(EPOCHS="2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.train_calls()), 2, "complete checkpoints must skip training")
+        self.assertTrue((sr / "epoch_02" / "weights" / "w_0.20" / "mock_1102.png").is_file())
+        self.assertTrue((sr / "epoch_00_baseline" / "mock_1101.png").is_file())
+        report = json.loads((sr / "cartesian_report.json").read_text())
+        self.assertTrue(report["passed"], report["summary"])
+
+        # SKIP_TRAIN=1 must still regenerate missing sample dirs from existing checkpoints.
+        shutil.rmtree(sr / "epoch_01" / "weights" / "w_1.00")
+        r = self.run_orchestrator(EPOCHS="2", SKIP_TRAIN="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.train_calls()), 2)
+        self.assertTrue((sr / "epoch_01" / "weights" / "w_1.00" / "mock_1101.png").is_file())
+
+        # Corrupt numbered checkpoint while valid unnumbered epoch-2 checkpoint exists: restore without retraining.
+        ckpt = self.proj / "outputs/lora/mock_lora-000002.safetensors"
+        ckpt.write_bytes(b"corrupted")
+        r = self.run_orchestrator(EPOCHS="2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.train_calls()), 2)
+        chk = subprocess.run(
+            [PY, str(self.proj / "scripts/check_epoch_artifact.py"), "checkpoint", str(ckpt), "--epoch", "2"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(chk.returncode, 0, chk.stderr)
+
+    def test_state_backup_restores_after_mid_epoch_crash(self):
+        r = self.run_orchestrator(EPOCHS="2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.train_calls()), 2)
+
+        # Epoch 3 starts: backup state(epoch2) -> .prev, then mock crashes after half-writing state(epoch3).
+        r = self.run_orchestrator(EPOCHS="3", MOCK_CRASH_ON_EPOCH="3")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(len(self.train_calls()), 3)
+        prev = self.proj / "outputs/lora/mock_lora-state.prev"
+        chk_prev = subprocess.run(
+            [PY, str(self.proj / "scripts/check_epoch_artifact.py"), "state", str(prev)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(chk_prev.returncode, 0, chk_prev.stderr)
+        self.assertEqual(chk_prev.stdout.strip(), "2")
+
+        # Rerun: state dir invalid -> restore .prev atomically -> retrain epoch 3.
+        r = self.run_orchestrator(EPOCHS="3")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = self.train_calls()
+        self.assertEqual(len(calls), 4, calls)
+        self.assertIn("max=3 resume=True", calls[-1])
+        state = self.proj / "outputs/lora/mock_lora-state"
+        chk_state = subprocess.run(
+            [PY, str(self.proj / "scripts/check_epoch_artifact.py"), "state", str(state)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(chk_state.returncode, 0, chk_state.stderr)
+        self.assertEqual(chk_state.stdout.strip(), "3")
+        self.assertIn("restoring backup state epoch=2", (self.samples_root() / "pipeline.log").read_text())
+        report = json.loads((self.samples_root() / "cartesian_report.json").read_text())
+        self.assertTrue(report["passed"], report["summary"])
+
+    def test_lr_scheduler_guard(self):
+        r = self.run_orchestrator(EPOCHS="1", LR_SCHEDULER="cosine")
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(len(self.train_calls()), 0)
+        self.assertIn("LR_SCHEDULER=constant", (self.samples_root() / "pipeline.log").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

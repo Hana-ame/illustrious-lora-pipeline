@@ -3,8 +3,9 @@
 
 Layout per epoch (epoch_XX/epoch_XX_weight_sweep.jpg):
   rows: base (no LoRA, from epoch_00_baseline) + weights sorted ascending
-  cols: fixed prompt seeds used in configs/eval_weight_prompts.txt
+  cols: fixed prompt/seed lines from configs/eval_prompts.txt (sorted by seed)
 """
+import os
 import re
 import sys
 from pathlib import Path
@@ -131,7 +132,9 @@ def main():
                     draw.text((x, y + 4), f"ERR {e}", fill="red", font=font)
 
         out = epoch_dir / f"{epoch_dir.name}_weight_sweep.jpg"
-        sheet.save(out, quality=92)
+        tmp_out = out.with_name(out.name + ".tmp")
+        sheet.save(tmp_out, format="JPEG", quality=92)
+        os.replace(tmp_out, out)
         made.append(out)
         print(out)
 
