@@ -137,8 +137,9 @@ bash scripts/generate_anima_samples.sh outputs/samples/epoch_01/full_w_1.00 outp
 
 Pixiv 用户 8968（月夜）公开作品原图作为补充数据，不混入现有 435 张 `data/00_raw_original/`，单独封装在：
 
-- `upload_staging/tsukiyo_pixiv_supplement_luks.img`：128MB 稀疏 LUKS2 + ext4 镜像，含 26 张原图（68,633,070 bytes）+ `manifest.json` + `README.txt`；密码与 `data/.state/encrypted_archive_password.txt` 相同；已上传到 AutoDL 文件存储根目录（134,217,728 bytes，远端大小已核对一致）。
-- `data/.state/pixiv_8968_manifest.json`：元数据/下载清单（标题、标签、原图 URL、镜像 URL、尺寸、SHA256）。
+- `upload_staging/tsukiyo_pixiv_supplement_luks.img`：128MB LUKS2 + ext4 镜像，含 26 张原图（68,633,070 bytes）+ 26 个 WD14 caption `.txt`（同 stem，格式 `tsukiyo_style, tag, ...`）+ `_tag_report.csv` / `_tag_freq.txt` + `manifest.json` + `README.txt`；密码与 `data/.state/encrypted_archive_password.txt` 相同；SHA256 `1814e943aca3c2a67f3157f0a01ad5c4e0a0868c331e1167e6a4dc2ec9e141dd`；已上传到 AutoDL 文件存储根目录（134,217,728 bytes）。
+- `data/.state/pixiv_8968_manifest.json`：元数据/下载清单（标题、Pixiv 原始日文标签、原图 URL、镜像 URL、尺寸、SHA256、每页 caption 文件名与 WD14 标签）。
+- Pixiv 补充图标注：`python scripts/tag_wd14.py --dir <挂载/导出目录> --prefix pixiv_ --trigger tsukiyo_style`（WD14 EVA02-Large v3 ONNX CPU，阈值 0.35，最多 40 个 general tag，丢弃 character/rating）；26 张图约 75s，top tags 为 `1girlx24, looking at viewerx23, blushx23, solox23, white backgroundx21, long hairx21`。原有 435 张数据集 caption 未改动。
 - 下载脚本：`scripts/download_pixiv_originals.mjs`（通过本机 Edge CDP 9413 的现有 Pixiv tab 取链接，走 `https://pximg.moonchan.xyz` + 原路径镜像下载；无代理直连）。
 - 封装脚本：`scripts/make_luks_vault.sh <src_dir> <vault_img> <size_mb> <password_file>`。
 

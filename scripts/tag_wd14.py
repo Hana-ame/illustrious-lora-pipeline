@@ -59,6 +59,7 @@ def main() -> int:
     ap.add_argument("--threshold", type=float, default=0.35)
     ap.add_argument("--max-tags", type=int, default=40)
     ap.add_argument("--trigger", default=TRIGGER)
+    ap.add_argument("--prefix", default="tsukiyo_", help="only tag images whose filename starts with this prefix")
     ap.add_argument("--overwrite", action="store_true", default=True)
     ap.add_argument("--no-spaces", action="store_true", help="keep Danbooru underscores instead of spaces")
     ap.add_argument("--limit", type=int, default=0, help="debug: only first N images")
@@ -91,7 +92,7 @@ def main() -> int:
     names, cats = load_tags(tags_csv)
     general_idx = [i for i, c in enumerate(cats) if c == 0]
 
-    files = sorted(p for p in d.iterdir() if p.is_file() and p.suffix.lower() in EXTS and p.name.startswith("tsukiyo_"))
+    files = sorted(p for p in d.iterdir() if p.is_file() and p.suffix.lower() in EXTS and p.name.startswith(args.prefix))
     if args.shard_count > 1:
         if not (0 <= args.shard_index < args.shard_count):
             print(f"[tag] invalid shard {args.shard_index}/{args.shard_count}", flush=True)
