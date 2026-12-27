@@ -97,6 +97,8 @@ bash scripts/run_epoch_comparison.sh
 
 脚本会自动化：先生成 epoch 00（无 LoRA 基线）→ 第 1 个 epoch 训练完成后生成 epoch_01 → 用 `--save_state`/`--resume` 续训第 2…5 个 epoch，每完成一个 epoch 立刻生成该 epoch 的样本 → 输出拼图 `outputs/samples/epoch_00-05_compare.jpg`。
 
+主轴完成后，可选超参探索（学习率、LoRA dim/alpha、调度器、caption dropout）见 `FROM_SCRATCH.md` 第 7.5 节。
+
 每个 epoch 还会自动做一次 **LoRA 权重扫描**（默认 `0.2 0.4 0.6 0.8 1.0 1.2`，使用 `configs/eval_weight_prompts.txt` 的 2 个 prompt × 2 个 seed），输出到：
 
 - `outputs/samples/epoch_XX/weights/w_0.20/` … `w_1.20/`：各权重生成的 4 张图
