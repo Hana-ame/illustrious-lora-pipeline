@@ -4,6 +4,8 @@
 训练数据：[Artist] Tsukiyo 画集（e-hentai gid `3079737` / token `f615f34ce7`，435 页），逐张通过图片页的 **Download original** 入口下载原图。
 触发词：`tsukiyo_style`
 
+人读版执行计划：[PLAN.md](PLAN.md)（同步自 https://text.is/84KPY）
+
 > 本地 GTX 750 Ti 2GB 不能训练（Anima 需要 bf16，实测峰值 ~11GB 级；16GB 卡是底线，24GB 更稳）。本目录已经把**数据、模型、打标、训练配置、云机脚本**准备好；AutoDL 上从本地数据盘 `/root/autodl-tmp/tsukiyo_run` 运行，文件存储只放压缩包与备份（见 [docs/autodl_deployment.md](docs/autodl_deployment.md)）。
 
 ## 已完成内容

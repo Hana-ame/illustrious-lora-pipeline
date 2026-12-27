@@ -5,7 +5,7 @@ GitHub: https://github.com/Hana-ame/illustrious-lora-pipeline
 ## 仓库内容
 
 - **本目录**：Illustrious-XL v2.0 角色 LoRA 自动流水线（`WORKFLOW.md`、`OPTIMIZATIONS.md`、`run_pipeline.sh`）。
-- **`anima-style-lora/`**：Anima 2B Tsukiyo 画风 LoRA 项目，见 [anima-style-lora/README.md](anima-style-lora/README.md) 和从零 TODO 清单 [anima-style-lora/FROM_SCRATCH.md](anima-style-lora/FROM_SCRATCH.md)。
+- **`anima-style-lora/`**：Anima 2B Tsukiyo 画风 LoRA 项目，见 [anima-style-lora/README.md](anima-style-lora/README.md)、人读版执行计划 [anima-style-lora/PLAN.md](anima-style-lora/PLAN.md) 和从零 TODO 清单 [anima-style-lora/FROM_SCRATCH.md](anima-style-lora/FROM_SCRATCH.md)。
 
 把《AI DRAW WORKFLOW BLUEPRINT · 角色 LoRA 炼成全流程指南》（kfmax tid=1088615 第 9 图；Illustrious-XL v2.0 + sd-scripts + Prodigy）做成一条**放素材就自动跑、可开机自启、断了能续跑**的流水线。
 

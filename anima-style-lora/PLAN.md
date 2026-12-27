@@ -1,0 +1,88 @@
+# Anima 2B Tsukiyo 画风 LoRA — 执行计划（人读版）
+
+> 来源：[https://text.is/84KPY](https://text.is/84KPY)（2026-12-28 更新版同步）
+> 更细的逐项 TODO / 命令见 [FROM_SCRATCH.md](FROM_SCRATCH.md)；AutoDL 部署清单见 [docs/autodl_deployment.md](docs/autodl_deployment.md)。
+
+# 0. 筹备阶段（2026-12-28 更新）
+
+- 调查了三家候选模型：Nova Anime XL IL v19.0 / WAI-Illustrious-SDXL v17.0 / Anima 2B；后定案单独走 Anima 2B 路线。
+- 调查了 LoRA 训练 cost：旧的 5 epoch 估算已过时；当前方案是 10 epoch，4350 step 训练 + 488 张评测图（8 基线 + 10×48），必须先 1 epoch 冒烟实测，按真实 s/it 和出图耗时重算，不要用旧 3–5 元估算。
+- 调查了各家显卡价格；AutoDL 选 vGPU-32GB（魔改 4080/4080S 32GB，单实例独占 GPU，不是共享切分；约 ¥1.66/时，以控制台实时价为准）。
+- 让 AI 写了流程：已产出 README.md / FROM_SCRATCH.md / docs/autodl_deployment.md，并按 AutoDL 官方全量帮助文档（93 页，2026-12-28）做适配（commit 8dd3122，已推 main）。
+
+# 1. 定案
+
+- 选用 Anima 2B：训练底模用 Anima-Base v1.0（不要用 Aesthetic/Turbo/派生模型当训练底模）。
+- 画师 tsukiyo，触发词 tsukiyo_style；主数据集 435 张。
+- GPU：AutoDL vGPU-32GB 32GB 显存，¥1.66/时（以实时价为准）；单卡独占。
+- 镜像已选：PyTorch 2.5.1 / Python 3.12 / CUDA 12.4（2026-12-28 创建页已确认，1 卡）。
+- 存储：本地数据盘默认 50GB 免费；系统盘 30GB；文件存储 20GB 免费（网络共享，慢但可靠，只放压缩包/代码包/输出备份）。
+- 计费与留存：按量计费从开机算到关机（GPU 空转也计费）；无卡模式 ¥0.1/时不是免费；普通容器连续关机 15 天释放并清空全部数据，训练完点“关机”不点“释放”。
+- 合规红线：AutoDL 服务协议禁止淫秽色情/侵权内容，违规可封号、终止服务，预缴费用可能作为违约金、数据可能被清空；LUKS 加密不等于合规。
+
+# 2. 数据准备
+
+- 训练用图片：ehentai 435 张（data/01_dataset，435 图 + 435 caption）。
+- Pixiv 补充：27 张封在 128MB LUKS2+ext4 镜像（本地/自控环境使用，本 AutoDL 流程不并入）。
+- 底层模型：Anima-Base v1.0 4.18GB + Qwen3-0.6B 文本编码器 1.19GB + Qwen-Image VAE 253MB；可选 WAI-ANIMA1 4.18GB（默认跳过）。
+
+## 2.1 打标
+
+这里是 AI（WD14 EVA02-Large v3）做的，会漏标，需人工抽查；阈值 0.35，最多 40 个 general tag，首词固定 tsukiyo_style，丢弃 character/rating 标签。
+
+## 2.2 打包
+
+- 使用 gz 或 7z 加密；加密数据集 tsukiyo_dataset_encrypted.7z（约 1.28GB）已上传到 AutoDL 文件存储根目录。
+- 尝试 LUKS + Loop 设备：已做 128MB LUKS2 镜像（27 张），本地/自控环境用；AutoDL 上不解锁、不并入。
+- 最新代码包：upload_staging/anima_train_bundle.tar.gz（87,037 bytes，SHA256 4f9c2e5d6434902fc4cc721b90175f8cf01908e6dd924d04eb5fcc7b71217aee，2026-12-28 适配版）；文件存储里的旧包是修复前脚本，开跑前必须覆盖上传。
+
+# 3. 环境准备
+
+- AutoDL：SSH 公钥已配置；实例选 vGPU-32GB；镜像 PyTorch 2.5.1 / Python 3.12 / CUDA 12.4。
+- 存储布局：训练工作目录必须在本地盘 /root/autodl-tmp/tsukiyo_run；模型、解压后的数据集、输出都放本地盘；HF_HOME/TMPDIR 指到 /root/autodl-tmp/cache；文件存储 /root/autodl-fs 只放压缩包、代码包和输出备份（总占用 <20GB）。
+- 镜像调整好之后预定保存：保存镜像只保存系统盘，不保存数据盘；本流程不依赖保存镜像，环境由脚本重建。
+- 已完成的代码适配（commit 8dd3122）：scripts/autodl_env.sh（本地盘守卫/缓存/磁盘余量）、scripts/autodl_run_epoch_comparison.sh（每 epoch 同步+可选自动关机）、scripts/autodl_sync_outputs.sh、scripts/cloud_bootstrap.sh（先预检失败即停、固定 sd-scripts commit、默认跳过 WAI）、docs/autodl_deployment.md。
+- 本地验证：7 个 shell 脚本 bash -n 通过；WSL 功能测试 ALL_FUNCTIONAL_TESTS_OK；verify_assets.py --dataset-only 通过（435/435 images、435/435 captions）。
+
+# 4. 上机
+
+- [ ] 本地重打并覆盖上传最新代码包到 /root/autodl-fs/anima_train_bundle.tar.gz（旧远程包 45KB 已过时）。
+- [ ] 创建并开机 vGPU-32GB（余额目前 ¥0.00，尚未开机，不会产生费用）。
+- [ ] 在实例内（JupyterLab 终端或 screen/tmux）：
+  ```bash
+  mkdir -p /root/autodl-tmp/tsukiyo_run /root/autodl-tmp/cache
+  cd /root/autodl-tmp/tsukiyo_run
+  tar -xzf /root/autodl-fs/anima_train_bundle.tar.gz -C /root/autodl-tmp/tsukiyo_run
+  ```
+- [ ] 解密 tsukiyo_dataset_encrypted.7z 到本地盘，确认 data/01_dataset 与 data/training/dataset.toml 就位（明文只留本地盘）。
+- [ ] 运行 `bash scripts/cloud_bootstrap.sh`：空间/本地盘检查 → PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts + 依赖 → 从 hf-mirror 下三件套核心模型（约 5.6GB；WAI 默认跳过）→ 全量预检失败即停。
+- [ ] 跑 `nvidia-smi` 与 `python -c "import torch; print(torch.__version__, torch.cuda.is_available())"` 确认 GPU 可见。
+- 现状：TODO，尚未在 GPU 上实跑。
+
+# 5. 训练 / 出图
+
+- [ ] 先跑 1 epoch 冒烟（不要直接上 10 epoch）：
+  ```bash
+  EPOCHS=1 bash scripts/autodl_run_epoch_comparison.sh
+  ```
+  记录实际 s/it、单张出图耗时、显存峰值；另开终端 `tail -f outputs/samples/pipeline.log`；OOM 时用 `BLOCKS_TO_SWAP=4` 重试。
+- [ ] 冒烟通过后再续跑满 10 epoch（已完成 epoch 自动跳过，从 state 续跑，支持断点续跑）：
+  ```bash
+  EPOCHS=10 AUTO_SHUTDOWN=1 bash scripts/autodl_run_epoch_comparison.sh
+  ```
+  `AUTO_SHUTDOWN=1` 全部成功后自动 `/usr/bin/shutdown`；失败时也自动关机需加 `AUTO_SHUTDOWN_ON_ERROR=1`。
+- 每 epoch 结束自动把 outputs/ 同步到 `/root/autodl-fs/tsukiyo_outputs/`（同步失败会停止；不删目标已有文件）。
+- 笛卡尔积验收：epoch 00 基线 8 张 + epoch 1–10 × weight(0.2/0.4/0.6/0.8/1.0/1.2) × 8 prompt/seed = 8 + 480 = 488 张；输出 `outputs/samples/epoch_XX_weight_sweep.jpg`、`epoch_00-10_compare.jpg` 与 `cartesian_report.json`。
+- 现状：TODO，尚未实跑（速度/费用以 1 epoch 实测为准）。
+
+# 6. 收尾
+
+- 图片：488 张全笛卡尔积样本 + 拼图；确认已同步到 `/root/autodl-fs/tsukiyo_outputs/` 后再下载到本地。
+- LoRA：`outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors` … `-000010.safetensors`；保留选中的 epoch 与必要 state。
+- 关机，不要直接删除实例：训练完先“关机”（停止 GPU 计费，数据保留 15 天）；确认文件已备份且不再续训后，再在控制台“释放”（释放后数据不可恢复，15 天后也会自动释放清空）。
+
+# 7. 复盘
+
+- [ ] 记录实际每 epoch 耗时、出图耗时、总费用、OOM/报错
+- [ ] 对比 10 epoch × 6 权重效果，选最佳 epoch/权重，决定是否调参或加 epoch
+- [ ] 清理远端旧代码包/临时文件，确认文件存储占用 <20GB
