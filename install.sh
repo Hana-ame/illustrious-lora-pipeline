@@ -26,16 +26,33 @@ if ! command -v git >/dev/null 2>&1; then
 fi
 
 # ---- 2. torch（镜像里一般已带；只有缺 torch 才装）----
+# 只支持 NVIDIA CUDA：本流水线的 sd-scripts / onnxruntime-gpu(WD14) / RealESRGAN 超分 / diffusers 验收全走 CUDA
 if ! $PY -c "import torch" >/dev/null 2>&1; then
   TORCH_IDX="${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu124}"
-  log "缺 torch，安装（index-url=$TORCH_IDX；50 系请在 pipeline.env 改 TORCH_INDEX_URL=.../cu128）…"
+  GPU_NAMES="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || true)"
+  if [[ "$GPU_NAMES" =~ (RTX[[:space:]]?50[0-9]{2}|B100|B200|GB200|Blackwell) ]] && [ "$TORCH_IDX" = "https://download.pytorch.org/whl/cu124" ]; then
+    TORCH_IDX="https://download.pytorch.org/whl/cu128"
+    log "检测到 50 系/Blackwell → 自动改用 cu128 torch 源（要覆盖请改 pipeline.env 的 TORCH_INDEX_URL）"
+  fi
+  log "缺 torch，安装（index-url=$TORCH_IDX）…"
   $PY -m pip install --no-cache-dir torch torchvision --index-url "$TORCH_IDX"
 fi
 $PY - <<'PYEOF'
 import torch, sys
+if getattr(torch.version, "hip", None):
+    print(f"[install] ✗ 检测到 AMD ROCm/HIP（torch {torch.__version__}, hip {torch.version.hip}）")
+    print("[install]   本流水线只支持 NVIDIA CUDA（sd-scripts/onnxruntime-gpu/sdpa/spandrel 超分都按 CUDA 写）；请换 NVIDIA 卡 + CUDA 镜像")
+    sys.exit(1)
+if torch.version.cuda is None:
+    print(f"[install] ✗ 当前 torch {torch.__version__} 不是 CUDA 版（CPU-only / AMD 镜像）→ 请换 NVIDIA CUDA 镜像，或在 pipeline.env 设 TORCH_INDEX_URL 后删掉 torch 重跑 install.sh")
+    sys.exit(1)
 print(f"[install] torch {torch.__version__}  cuda_available={torch.cuda.is_available()}")
 if torch.cuda.is_available():
-    print(f"[install] GPU: {torch.cuda.get_device_name(0)}  显存 {torch.cuda.get_device_properties(0).total_memory/1024**3:.1f} GB  CC {torch.cuda.get_device_capability(0)}")
+    cc = torch.cuda.get_device_capability(0)
+    print(f"[install] GPU: {torch.cuda.get_device_name(0)}  显存 {torch.cuda.get_device_properties(0).total_memory/1024**3:.1f} GB  CC {cc}")
+    if cc[0] < 8:
+        print(f"[install] ✗ CC {cc[0]}.{cc[1]} < 8.0（V100/T4/20 系等）不支持 bf16 硬件加速；请换 30 系/40 系/50 系或 A 系（Ampere+）")
+        sys.exit(1)
 PYEOF
 
 # ---- 3. sd-scripts（kohya-ss，官方 main 分支）----

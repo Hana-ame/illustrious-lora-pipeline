@@ -26,7 +26,9 @@
 
 ## 2. 准备：租卡 + 上传 + 放素材
 
-### 2.1 租哪张卡（2026-12-27 价，AutoDL 按量）
+### 2.1 租哪张卡（2026-12-27 价，AutoDL 按量；**只按 NVIDIA 方案**）
+
+**硬门槛：只支持 NVIDIA CUDA（Ampere 及以上：RTX 30/40/50 系、A 系）。** 本流水线的 sd-scripts 训练、onnxruntime-gpu（WD14 打标）、spandrel（RealESRGAN 超分）、diffusers 验收全部走 CUDA；**AMD（ROCm/HIP）没有现成轮子，别租**；V100/T4/20 系（CC<8.0）不支持 bf16，也会被 `install.sh` / `check_env.py` 直接拒绝。`check_env.py` 会按显存打印对应档位的推荐配置。
 
 | 卡 | 时价 | 跑完 2016 步（bs=2）训练耗时 | 单次训练卡费 | 含装环境/验收约 3h 固定机时后的总账 |
 |---|---|---|---|---|
@@ -34,10 +36,18 @@
 | RTX 4090 24G | ¥1.88/时 | ≈0.85 小时 | ≈¥1.60 | ≈ ¥6.4 |
 | RTX 5090 32G | ¥2.78/时 | ≈0.5 小时 | ≈¥1.39 | ≈ ¥8.9 |
 
-- 结论：**只算训练三张卡单位工作量打平（¥1.26–1.40/3090 等效时）**；把不随卡加速的 3 小时固定机时算进去，3090 最划算。预算紧选 3090 24G；想快点看结果选 4090；5090 只在纯训练阶段能把时价差赚回来。别选 12G 卡（SDXL LoRA 必 OOM），A4000 16G 是卡线最低配（¥0.92/时，易 OOM，不推荐）。
-- 平台：AutoDL 生态最全、按秒计费、关机即停 GPU 费；更省可选恒源云 3090 ¥1.08/时、算家云 3090 ¥0.84/时（2026-12-27 快照）。
+按显存档位调参（默认已适配 24G）：
+
+| 显存档 | 典型卡 | 推荐配置 |
+|---|---|---|
+| 16GB | A4000 16G / 4070 Ti Super | `GRADIENT_CHECKPOINTING=1`、`BATCH_SIZE=2`（OOM 改 1）、`TRAIN_TEXT_ENCODER=0`、`CACHE_LATENTS=1`、`EVAL_HIRES=1` 能跑但紧；A4000 单价低但慢且易 OOM，只当预算兜底 |
+| 24GB | **3090 / 4090** | 默认 `BATCH_SIZE=2 + GRADIENT_CHECKPOINTING=1`；想快可试 `GRADIENT_CHECKPOINTING=0` 或 `BATCH_SIZE=4`（OOM 回退）；`TRAIN_TEXT_ENCODER=1` 可试（显存涨） |
+| 32GB | 5090 | 必须 torch ≥2.7 + cu128（`install.sh` 检测到 50 系会自动换 cu128 源；也可手动 `TORCH_INDEX_URL`）；可试 `GC=0 + BATCH_SIZE=4` |
+
+- 结论：**只算训练三张卡单位工作量打平（¥1.26–1.40/3090 等效时）**；把不随卡加速的 3 小时固定机时算进去，3090 最划算。预算紧选 3090 24G；想快点看结果选 4090；5090 只在纯训练阶段能把时价差赚回来。别选 12G 卡（SDXL LoRA 必 OOM），也别租 AMD。
+- 平台：AutoDL 生态最全、按秒计费、关机即停 GPU 费；更省可选恒源云 3090 ¥1.08/时、算家云 3090 ¥0.84/时（2026-12-27 快照，同样只选 NVIDIA 卡）。
 - 省钱三招：① 先**无卡模式**（¥0.1/时）上传项目+素材、改好配置，再切 GPU 模式开机；② 跑完把 `data/05_lora_models/final/`、`data/06_eval/`、日志拷回本地；③ 记得关机（不用就关，连续关机 15 天实例会被释放）。
-- 镜像：选「基础 PyTorch 2.x / CUDA 12」镜像即可（install.sh 自己装 sd-scripts 和依赖）；50 系选带 torch ≥2.7 + cu128 的镜像。
+- 镜像：选「基础 PyTorch 2.x / CUDA 12」镜像即可（install.sh 自己装 sd-scripts 和依赖）；50 系若镜像没带 torch，install.sh 检测到 50 系会自动用 cu128 源（也可在 `pipeline.env` 的 `TORCH_INDEX_URL` 手动指定）。
 
 ### 2.2 上传项目
 
@@ -242,7 +252,9 @@ WD14 `SmilingWolf/wd-eva02-large-tagger-v3`（`model.onnx` + `selected_tags.csv`
 | 训练 OOM | `config/pipeline.env` 改 `BATCH_SIZE=1`；确认没同时开 llama-server/WebUI；`CACHE_LATENTS=1` 保持开 |
 | 触发词不灵/角色像但绑不住 | 先设 `SHUFFLE_CAPTION=0` 重跑 build+train 做 A/B；仍不灵设 `TRAIN_TEXT_ENCODER=1`（等价去掉 `--network_train_unet_only`、改用 `--text_encoder_lr 5e-5`；**不要**开 `--cache_text_encoder_outputs`，OOM 就 `BATCH_SIZE=1`） |
 | 验收出黑图/NaN | SDXL VAE fp16 溢出：WebUI 加 `--no-half-vae`；脚本验收可把 `pipe.vae.to(torch.float32)`；训练保持 bf16 或加 `--no_half_vae` |
-| 50 系镜像缺 torch 装成 cu124 | `pipeline.env` 设 `TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128`，重跑 `bash install.sh` |
+| 50 系镜像缺 torch 装成 cu124 | `install.sh` 已能检测 50 系自动改用 cu128 源；也可在 `pipeline.env` 设 `TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128` 后重跑 |
+| 报 AMD ROCm/HIP 或 `torch 不是 CUDA 版` | 本流水线只支持 NVIDIA CUDA（AMD/CPU/Apple 均不支持）→ 换 NVIDIA 卡 + CUDA 12 镜像；若是缺 torch 导致装了 CPU 版，删掉 torch 并设好 `TORCH_INDEX_URL` 重跑 `bash install.sh` |
+| 报 `CC < 8.0`（V100/T4/20 系） | 不支持 bf16 硬件加速 → 换 Ampere 及以上（RTX 30/40/50 系或 A 系）；24G 档首选 3090/4090 |
 | WD14 错标/漏标污染字幕 | 看 `_tag_freq.txt` 高频词，把污染 tag 写进 `DROP_TAGS`，`rm data/.state/tag.done data/.state/build.done` 后重跑 |
 | `check_env` 报显存 <16GB | 换 24G 卡（3090/4090），或接受 bs=1 慢速跑 |
 | 训练报 `cache_text_encoder_outputs` 与 shuffle 冲突 | 我们没开 TE 缓存；若你手动加了 `--cache_text_encoder_outputs`，去掉它（或关 shuffle_caption） |

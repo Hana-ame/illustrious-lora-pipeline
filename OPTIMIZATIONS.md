@@ -35,13 +35,13 @@
 | 5 | `MIN_SNR_GAMMA=8` | 细节不足 | 论文推荐 5；8 需自测 |
 | 6 | `LORA_DIM=16` / `64`、`BATCH_SIZE=4` | 明确欠拟合/过拟合或 24GB 有余量 | 一次只动一个；dim 改动要同步看 alpha 比例 |
 
-## 3. P3：提速 & 省钱
+## 3. P3：提速 & 省钱（仅 NVIDIA CUDA 方案；AMD/ROCm 不支持）
 
 - 已开的最大加速项：`--cache_latents_to_disk`、`bf16`、`--sdpa`、`--persistent_data_loader_workers`、`max_data_loader_n_workers=2`。不要开 `--cache_text_encoder_outputs`（和 `shuffle_caption`/TE 训练冲突）。
 - **24GB 卡**：可试 `GRADIENT_CHECKPOINTING=0`（gradient checkpointing 省显存但通常慢约 20%；显存够就关），或 `BATCH_SIZE=4`；OOM 就回退。
 - **验收提速**：迭代期用 `EVAL_MAX_CKPTS=4`、`EVAL_SEEDS=1001`、`EVAL_HIRES=0`；终验再恢复 6×2×Hires。
 - **不建议折腾**：`torch.compile`（30–60 分钟的训练，编译/换 ckpt 重编译的开销未必回本，sd-scripts 版本支持未验证）；xformers（`--sdpa` 已吃满）；`--clip_skip=2` 在 SDXL 训练里被忽略并告警（SDXL 默认用倒数第二层，Illustrious 推理侧 clip skip 2 即该默认行为）。
-- **省钱**：传数据/改配置用 AutoDL 无卡模式 ¥0.1/h；训练 3090 ¥1.32/h、4090 ¥1.88/h（2016 步约 1 小时级）；拷回成品立刻关机。全流程约 ¥4–6，加试错 ¥20–40 封顶（见 `WORKFLOW.md` 第 8 节）。
+- **省钱**：传数据/改配置用 AutoDL 无卡模式 ¥0.1/h；训练 **3090 24G ¥1.32/h（首选）**、4090 24G ¥1.88/h（快约 20–30%）、5090 32G ¥2.78/h 需 torch≥2.7+cu128（install.sh 自动切源）；16G 卡（A4000 ¥0.92/h）是底线但易 OOM；AMD 卡不要租。拷回成品立刻关机。全流程约 ¥4–6，加试错 ¥20–40 封顶（见 `WORKFLOW.md` 第 8 节）。
 
 ## 4. 参考来源
 
