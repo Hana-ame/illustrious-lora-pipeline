@@ -1,0 +1,94 @@
+# Anima 2B — Tsukiyo 画师风格 LoRA
+
+训练底模：`Anima-Base v1.0`（Civitai 2458426 / HF `circlestone-labs/Anima`）
+训练数据：[Artist] Tsukiyo 画集（e-hentai gid `3079737` / token `f615f34ce7`，435 页），逐张通过图片页的 **Download original** 入口下载原图。
+触发词：`tsukiyo_style`
+
+> 本地 GTX 750 Ti 2GB 不能训练（Anima 需要 bf16，实测峰值 ~11GB 级；16GB 卡是舒适线）。本目录已经把**数据、模型、打标、训练配置、云机脚本**准备好，上传到租来的 16GB GPU 机器即可开训。
+
+## 已完成内容
+
+| 项目 | 路径 | 说明 |
+|---|---|---|
+| 原始原图（435 张） | `data/00_raw_original/` | 图片页 `Download original`；无该链接的页面回退到页面主图 `#img`（`xres=org` 即原图）；下载清单/校验见 `data/.state/ehentai_originals_manifest.json` |
+| 训练图集 | `data/01_dataset/` | 统一重命名 `tsukiyo_001.ext …`，保留原格式；逐张同名 `.txt` 字幕 |
+| 字幕 | `data/01_dataset/tsukiyo_*.txt` | WD14 EVA02-Large v3 自动打标（general 标签，阈值 0.35，最多 40 个，去角色/分级标签），首词固定 `tsukiyo_style` |
+| 数据集配置 | `data/training/dataset.toml` | resolution 1024×1024，bucket 512–1536 step 64，batch 1，`num_repeats=1`，`caption_dropout_rate=0.05`，`shuffle_caption=false` |
+| 统计/报告 | `data/01_dataset/_dataset_stats.json`、`_tag_report.csv`、`_tag_freq.txt` | 分辨率、方向、重复、打标结果 |
+| 官方 Anima 训练三件套 | `models/diffusion_models/anima-base-v1.0.safetensors`<br>`models/text_encoders/qwen_3_06b_base.safetensors`<br>`models/vae/qwen_image_vae.safetensors` | SHA256 已校验，与 HF `circlestone-labs/Anima` 一致 |
+| WAI-ANIMA v1.0（出图/测试用） | `models/diffusion_models/WAI-ANIMA1.safetensors` | 与 Civitai 2544636 / version 2983680 的 `WAI-ANIMA1.safetensors` SHA256 一致 |
+| WD14 打标模型 | `models/wd14/model.onnx`、`selected_tags.csv` | 仅重新打标时需要；训练不需要 |
+| 训练入口 | `scripts/train_anima_lora.sh` + `configs/train.env` | 官方 `kohya-ss/sd-scripts` 的 `anima_train_network.py`（不是 SDXL 的脚本） |
+| 云机一键初始化 | `scripts/cloud_bootstrap.sh`、`scripts/setup_sd_scripts.sh` | 检查 PyTorch≥2.5/CUDA → 装 sd-scripts 依赖 → 从 hf-mirror 下模型（校验 SHA256）→ 预检 |
+| 预检 | `scripts/verify_assets.py` | 校验 435 张图、字幕、模型大小/SHA256、dataset.toml |
+
+## 云端开训（推荐 Featurize A4000 16GB / AutoDL 4080 16GB）
+
+镜像选带 **PyTorch ≥ 2.5 + CUDA 12**、支持 **bf16** 的实例；16GB 显存足够（A4000 16GB 约 ¥0.94/时）。
+
+1. 上传项目：只需要 `scripts/`, `configs/`, `docs/`, `data/01_dataset/`, `data/training/`（`data/00_raw_original/` 是源备份，不必传；`models/` 可不传，云上自动下）。例如 Windows 上用 tar 排除大目录：
+   ```powershell
+   tar.exe -czf anima-style-lora-upload.tar.gz --exclude=data/00_raw_original --exclude=models --exclude=data/.state --exclude=outputs --exclude=vendor .
+   ```
+   （`data/01_dataset` 约 1.2GB，打包后仍约 1GB；如果平台上传慢，可只传图集和字幕。）
+2. 进入项目目录，一键准备：
+   ```bash
+   bash scripts/cloud_bootstrap.sh
+   ```
+   它会：校验 GPU/PyTorch → `git clone` sd-scripts（直连失败自动走 `ghproxy.net` 镜像）→ `pip install -r requirements.txt` → 从 `hf-mirror.com` 并行下 3 个官方模型 + WAI-ANIMA 并校验 SHA256 → 跑 `verify_assets.py`。
+3. 开始训练：
+   ```bash
+   bash scripts/train_anima_lora.sh
+   ```
+   等价核心命令（脚本已封装）：
+   ```bash
+   accelerate launch --num_processes 1 --num_machines 1 --num_cpu_threads_per_process 1 \
+     vendor/sd-scripts/anima_train_network.py \
+     --pretrained_model_name_or_path models/diffusion_models/anima-base-v1.0.safetensors \
+     --qwen3 models/text_encoders/qwen_3_06b_base.safetensors \
+     --vae models/vae/qwen_image_vae.safetensors \
+     --dataset_config data/training/dataset.toml \
+     --output_dir outputs/tsukiyo_style_lora \
+     --output_name tsukiyo_style_anima_v1 \
+     --save_model_as safetensors \
+     --network_module networks.lora_anima \
+     --network_dim 16 --network_alpha 8 --network_train_unet_only \
+     --learning_rate 1e-4 --optimizer_type AdamW8bit --lr_scheduler constant \
+     --timestep_sampling sigmoid --discrete_flow_shift 1.0 \
+     --max_train_epochs 5 --save_every_n_epochs 1 \
+     --mixed_precision bf16 --gradient_checkpointing \
+     --cache_latents --cache_text_encoder_outputs \
+     --vae_chunk_size 64 --vae_disable_cache --qwen_image_vae_2d \
+     --attn_mode torch --seed 42 \
+     --max_data_loader_n_workers 2 --persistent_data_loader_workers
+   ```
+4. 产出：`outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1.safetensors`（以及每个 epoch 的中间权重 `*-000001.safetensors` 等，按验证效果选一版）。
+
+**时间/成本估算**：435 张 × 5 epoch = 2175 step；官方文档 RTX PRO 6000（batch 1、dim 16、bf16、cache、flash）约 0.85 s/step，A4000 16GB 用 `torch` attention 预计约 1.5–2.5 s/step，训练约 1–1.5 小时；加首次 latent/TE 缓存约 5–10 分钟。按 ¥0.94/时约 ¥1–2（不含开机/上传时间）。
+
+## 可调参数（`configs/train.env`）
+
+- `MAX_TRAIN_EPOCHS`（默认 5）：435 张 × 5 = 2175 步；风格 LoRA 建议先跑 5 epoch，看 3/4/5 epoch 中间权重哪一版最像，再决定加步数。
+- `NETWORK_DIM` / `NETWORK_ALPHA`（默认 16 / 8）：官方示例是 dim 8；16 是画师风格常用默认，显存/文件更小可改 8。
+- `GRADIENT_CHECKPOINTING_SKIP_BLOCKS`（默认 0）：16GB 卡可试 7（约 +3GB 显存，略快），OOM 就回 0。
+- `BLOCKS_TO_SWAP`（默认 0）：实在 OOM 才设 >0（CPU↔GPU 换块，会变慢）。
+- `QWEN_IMAGE_VAE_2D=1`：官方推荐的 2D VAE 路径，缓存更快、VAE 峰值显存约 1/3。
+- `ATTN_MODE`（默认 torch）：不额外装 xformers/flash-attn；想更快可在装好 `flash-attn` 后改 `flash`。
+- 重打标/改标注：`python scripts/tag_wd14.py`（本地已装 onnxruntime；改阈值 `--threshold`/`--max-tags`）；**改了 `data/training/dataset.toml` 的 caption_dropout_rate 需删除旧缓存重新训练**（脚本默认 `--cache_latents`/`--cache_text_encoder_outputs`，没有落盘缓存，主要影响下次启动）。
+
+## 重要注意事项
+
+- **必须 bf16**：fp16 在 Anima 上会 NaN；`--fp8_base` 对 Anima 不支持（会被脚本忽略/警告）。
+- `--cache_text_encoder_outputs` 与 `shuffle_caption`、`caption_tag_dropout_rate`、`token_warmup_step` 互斥；本项目的 `dataset.toml` 已设 `shuffle_caption=false`、不使用 tag dropout。`caption_dropout_rate` 官方明确支持与缓存同用。
+- 训练用 `anima_train_network.py` + `--network_module networks.lora_anima`，**不是** SDXL/Illustrious 的 `sdxl_train_network.py`。
+- 出图验证：ComfyUI 用 Anima 工作流加载 `anima-base-v1.0.safetensors`（或 `WAI-ANIMA1.safetensors`）+ Qwen3 TE + Qwen-Image VAE，挂 `outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1.safetensors`，提示词以 `tsukiyo_style, 1girl, solo, ...` 开头；若用 WAI-ANIMA 出图，验证风格泛化更直观。
+- 数据来源为 e-hentai 画师画集，仅用于个人本地/租卡训练，勿再分发原图或模型。
+- `data/00_raw_original/` 原图保留不动；`data/01_dataset/` 是训练用规范化副本（去重/跳过损坏/过小图，详见 `_dataset_stats.json`）。
+- 本机（Windows）仅完成数据/模型准备，未在本地跑训练；本地验证脚本：`python scripts/verify_assets.py --skip-hash`。
+
+## 参考
+
+- sd-scripts Anima 训练官方文档：`docs/anima_train_network.md`（原链接 `https://github.com/kohya-ss/sd-scripts/blob/main/docs/anima_train_network.md`）
+- Anima 模型：`https://huggingface.co/circlestone-labs/Anima`
+- WAI-ANIMA：`https://civitai.com/models/2544636`（version 2983680；HF 镜像 `LarryAIDraw/WAI-ANIMA1`，SHA256 与 Civitai API 一致）
+- 画集：`https://e-hentai.org/g/3079737/f615f34ce7/`

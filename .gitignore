@@ -1,0 +1,17 @@
+# Large / generated assets (keep project repo small; fetch with scripts)
+data/00_raw_original/
+data/01_dataset/
+data/.state/
+models/
+outputs/
+vendor/
+*.part
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Local bundles
+*.tar.gz
+*.zip
