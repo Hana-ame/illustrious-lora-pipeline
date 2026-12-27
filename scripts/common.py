@@ -124,6 +124,29 @@ def fmt_size(n: float) -> str:
     return f"{n:.1f}TB"
 
 
+def trigger_error(trigger: str) -> str | None:
+    """TRIGGER 硬性错误（返回错误文本；None=合法）。"""
+    t = (trigger or "").strip()
+    if not t:
+        return "TRIGGER 为空"
+    if any(ch.isspace() for ch in t) or "," in t or "，" in t:
+        return (
+            f"TRIGGER={trigger!r} 不能含空格或逗号（字幕用 ', ' 分隔，keep_tokens 也只能锁整词；"
+            "请用单个词，如 otanashi）"
+        )
+    return None
+
+
+def trigger_warning(trigger: str) -> str | None:
+    """TRIGGER 软性提醒（返回提醒文本；None=无需提醒）。"""
+    t = (trigger or "").strip()
+    if t == "char_lora":
+        return "TRIGGER 还是占位符 char_lora，请改成角色专属、不撞常用 tag 的词（如 otanashi）"
+    if len(t) > 32:
+        return f"TRIGGER={t[:16]}… 偏长，越长越容易被 BPE 拆成多个 token（keep_tokens=1 只锁第 1 个 token）"
+    return None
+
+
 if __name__ == "__main__":
     print("ROOT =", ROOT)
     print("TRIGGER =", ENV.get("TRIGGER"), "| AUTO_MODE =", ENV.get("AUTO_MODE"))

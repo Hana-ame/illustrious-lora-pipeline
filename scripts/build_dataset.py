@@ -14,7 +14,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from common import D, ENV, iter_images, log
+from common import D, ENV, iter_images, log, trigger_error, trigger_warning
 
 EXTS_OK = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
@@ -47,6 +47,13 @@ def _collect(src: Path, dst: Path, prefix: str, trigger: str):
 
 def main() -> int:
     trigger = ENV.get("TRIGGER", "char_lora").strip()
+    t_err = trigger_error(trigger)
+    if t_err:
+        log("build", f"✗ {t_err}")
+        return 1
+    t_warn = trigger_warning(trigger)
+    if t_warn:
+        log("build", f"⚠ {t_warn}")
     epoch_images = int(ENV.get("DATASET_EPOCH_IMAGES", "252"))
     color_ratio = float(ENV.get("DATASET_COLOR_RATIO", "0.63"))
     max_rep = int(ENV.get("MAX_REPEATS", "30"))
@@ -77,6 +84,8 @@ def main() -> int:
     per_epoch = n_c * rc + n_b * rb
     steps = per_epoch // max(1, batch)
 
+    shuffle_str = "true" if ENV.get("SHUFFLE_CAPTION", "1") == "1" else "false"
+    keep_tokens = max(1, int(ENV.get("KEEP_TOKENS", "1")))
     subsets = []
     for img_dir, n, r in ((col_dir, n_c, rc), (bw_dir, n_b, rb)):
         if n == 0 or r == 0:
@@ -85,8 +94,8 @@ def main() -> int:
             "[[datasets.subsets]]\n"
             f"image_dir = {json.dumps(str(img_dir))}\n"
             f"num_repeats = {r}\n"
-            "shuffle_caption = true\n"
-            "keep_tokens = 1\n"
+            f"shuffle_caption = {shuffle_str}\n"
+            f"keep_tokens = {keep_tokens}\n"
             'caption_extension = ".txt"\n'
         )
 
@@ -113,6 +122,7 @@ def main() -> int:
         f"每 epoch 图数 = {per_epoch}  → 每 epoch 步数(bs={batch}) = {steps}",
         f"彩图占比 = {total_pct:.1f}%  (目标 {color_ratio * 100:.0f}%)",
         f"v1 训练 {epochs} epochs → 约 {steps * epochs} 步",
+        f"shuffle_caption={shuffle_str} keep_tokens={keep_tokens}",
         f"缺字幕自动补触发词：color {miss_c} 张 / bw {miss_b} 张",
         f"dataset.toml → {ds / 'dataset.toml'}",
     ]

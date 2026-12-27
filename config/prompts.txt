@@ -4,3 +4,6 @@
 {trigger}, 1girl, solo, upper body, looking at viewer, smile, white background
 {trigger}, 1girl, solo, full body, standing, white background
 {trigger}, 1girl, solo, portrait, close-up, soft lighting
+# 新场景/新服装（测泛化：过拟合的模型会把它们拉回训练图的背景/姿势/服装）
+{trigger}, 1girl, solo, school uniform, classroom, sitting by window, afternoon light
+{trigger}, 1girl, solo, raincoat, city street at night, neon lights, looking at viewer

@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from common import D, ENV, M, iter_images, log, open_rgb
+from common import D, ENV, M, iter_images, log, open_rgb, trigger_error, trigger_warning
 
 WD14_DIR = M("wd14")
 BW_WORDS = {"monochrome", "greyscale", "grayscale", "manga"}
@@ -60,6 +60,15 @@ def main() -> int:
     ap.add_argument("--threshold", type=float, default=float(ENV.get("TAG_THRESHOLD", "0.35")))
     args = ap.parse_args()
 
+    trigger = ENV.get("TRIGGER", "char_lora").strip()
+    t_err = trigger_error(trigger)
+    if t_err:
+        log("tag", f"✗ {t_err}")
+        return 1
+    t_warn = trigger_warning(trigger)
+    if t_warn:
+        log("tag", f"⚠ {t_warn}")
+
     model_path = WD14_DIR / "model.onnx"
     tags_csv = WD14_DIR / "selected_tags.csv"
     if not model_path.is_file() or not tags_csv.is_file():
@@ -85,6 +94,13 @@ def main() -> int:
     trigger = ENV.get("TRIGGER", "char_lora").strip()
     spaces = ENV.get("CAPTION_SPACES", "0") == "1"
     extra_bw = [t.strip() for t in ENV.get("EXTRA_TAGS_BW", "monochrome, greyscale, manga").split(",") if t.strip()]
+    # 永久特征（发色/瞳色/发饰等）不想被标进去 → 写进 DROP_TAGS，让它们绑到触发词上
+    drop_norm = {
+        t.strip().lower().replace("_", " ")
+        for t in ENV.get("DROP_TAGS", "").split(",")
+        if t.strip()
+    }
+    dropped = Counter()
 
     total = 0
     for d in [Path(x) for x in args.dirs]:
@@ -111,6 +127,9 @@ def main() -> int:
                     low = name.lower()
                     if low == trigger.lower() or low in BW_WORDS:
                         continue
+                    if drop_norm and low.replace("_", " ") in drop_norm:
+                        dropped[name] += 1
+                        continue
                     tags.append(name)
             if is_bw_dir:
                 for t in extra_bw:
@@ -135,7 +154,12 @@ def main() -> int:
         log("tag", f"{d.name}: {len(files)} 张打好 → 高频 tag 前 10: "
                     + ", ".join(f"{t}×{c}" for t, c in freq.most_common(10)))
 
+    if dropped:
+        log("tag", "按 DROP_TAGS 剔除的 tag（前 20）："
+            + ", ".join(f"{t}×{c}" for t, c in dropped.most_common(20)))
     log("tag", f"完成，共 {total} 张字幕")
+    log("tag", "提醒：WD14 会错标/漏标（如 detached sleeves、twintails vs two side up、兽耳头饰）——"
+               "先扫一眼 _tag_freq.txt / _tag_report.csv；有问题就写进 pipeline.env 的 DROP_TAGS 后重跑 tag+build")
     return 0 if total else 1
 
 

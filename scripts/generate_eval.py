@@ -165,7 +165,16 @@ def main() -> int:
                         grid_rows.append((tag, im))
                     # A/B：每个 ckpt 只做第一组 prompt×seed
                     if pi == 0 and si == 0:
-                        off = prompt.replace(ENV.get("TRIGGER", "char_lora"), "")
+                        trig = ENV.get("TRIGGER", "char_lora").strip()
+                        if trig:
+                            # 只去触发词整词，避免 TRIGGER 是别的 tag 的子串时误伤（例：art 命中 smart）
+                            off = re.sub(
+                                rf"(?<![A-Za-z0-9_]){re.escape(trig)}(?![A-Za-z0-9_])", "", prompt, count=1
+                            )
+                            off = re.sub(r"^\s*,+\s*", "", off)
+                            off = re.sub(r",\s*,", ",", off).strip() or "1girl, solo"
+                        else:
+                            off = prompt
                         g3 = torch.Generator("cuda").manual_seed(seed)
                         im_off = pipe(
                             prompt=off, negative_prompt=NEG, width=W, height=H,

@@ -88,6 +88,11 @@ def main() -> int:
         return 1
 
     use_ccip = bool(refs) and ENV.get("CCIP_ENABLE", "1") == "1"
+    if ENV.get("CCIP_ENABLE", "1") == "1" and not refs:
+        log("dedupe", "⚠ data/00_ref 为空 → CCIP 过滤未启用（只剩 dhash + 头数过滤）；"
+                      "强烈建议放 3–10 张同角色参考图，异角色面板才不会混进来")
+    elif ENV.get("CCIP_ENABLE", "1") != "1":
+        log("dedupe", "CCIP_ENABLE != 1 → 跳过 CCIP 过滤（只剩 dhash + 头数过滤）")
     max_heads = int(ENV.get("MAX_HEADS", "1"))
     dedup_h = int(ENV.get("DEDUP_HAMMING", "5"))
     keep_max = float(ENV.get("CCIP_KEEP_MAX", "0.32"))

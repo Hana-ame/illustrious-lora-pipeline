@@ -92,6 +92,8 @@ logs/                    pipeline.log / boot.log
 
 - **未在真实 GPU 上实跑过**：本机 GTX 750 Ti 2GB 跑不了；数据步骤（切镜/去重/超分分流/建数据集/导出）已在本地 Windows 用 demo 数据冒烟通过（9 张 panel、彩 4 / 黑白 5、dataset.toml 正常），shell 脚本过 `bash -n`，Python 过 `py_compile`；训练/验收/下载脚本按 sd-scripts main 与 diffusers 0.40 的源码/文档写，第一次真跑请盯 `logs/pipeline.log`。
 - 训练默认 `--sdpa`、`bf16`、`gradient_checkpointing`、`--network_train_unet_only`、`--cache_latents_to_disk`，**不**开 `--cache_text_encoder_outputs`（sd-scripts 明确：用 shuffle_caption 时不能缓存 TE 输出）。
-- 50 系（Blackwell）需要 torch ≥ 2.7 + cu128 镜像；install.sh 只在缺 torch 时装 cu124 轮子，租 50 系请选带新 torch 的镜像。
+- 50 系（Blackwell）需要 torch ≥ 2.7 + cu128 镜像；缺 torch 时 install.sh 按 `pipeline.env` 的 `TORCH_INDEX_URL` 装（默认 cu124，50 系改成 `https://download.pytorch.org/whl/cu128`）。
 - AutoDL 普通实例没有 systemd：重启后不会自动执行开机脚本——用 `install_autostart.sh` 打印的三种触发方式（JupyterLab 终端 `nohup bash run_boot.sh &` / 弹性部署启动命令 / 无卡模式改配置再切卡）。
 - 16GB 显存铁律：验收出图时不要同时开 llama-server（脚本里已保证用完即杀）；训练 bs=2 若 OOM 把 `BATCH_SIZE` 改 1。
+- **坑清单审计（2026-12-27）新增旋钮**：`DROP_TAGS`（剔掉 WD14 标错的永久特征 tag）、`SHUFFLE_CAPTION`/`KEEP_TOKENS`（角色 LoRA 可 A/B 关 shuffle）、`FINAL_CKPT`（按 06_eval 指定导出档；默认最后一档只是占位）、`TORCH_INDEX_URL`；`config/prompts.txt` 增 2 条新场景/新服装泛化 prompt；`TRIGGER` 含空格/逗号会在 tag/build 直接报错。
+- **仍需人眼抽检**：自动流程不检测水印/糊图/姿势多样性，`AUTO_MODE=1` 不会在打标后停下复核 WD14 错标；首跑建议 `AUTO_MODE=0` 手挑，并看 `data/03_selected_*/_tag_freq.txt` / `_tag_report.csv`；自动验收只跑强度 1.0，定档前按 WORKFLOW 5.7 补扫 0.6/0.8/1.0。

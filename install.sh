@@ -27,8 +27,9 @@ fi
 
 # ---- 2. torch（镜像里一般已带；只有缺 torch 才装）----
 if ! $PY -c "import torch" >/dev/null 2>&1; then
-  log "缺 torch，安装 cu124 版本（大，约 5 分钟）…"
-  $PY -m pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu124
+  TORCH_IDX="${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu124}"
+  log "缺 torch，安装（index-url=$TORCH_IDX；50 系请在 pipeline.env 改 TORCH_INDEX_URL=.../cu128）…"
+  $PY -m pip install --no-cache-dir torch torchvision --index-url "$TORCH_IDX"
 fi
 $PY - <<'PYEOF'
 import torch, sys
