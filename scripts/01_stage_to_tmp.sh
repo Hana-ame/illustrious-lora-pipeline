@@ -2,7 +2,7 @@
 # ==============================================================================
 # 01_stage_to_tmp.sh
 # 一次性把底模、hf-mirror 数据集与上游 sd-scripts 全量落盘到 /root/autodl-tmp/tsukiyo_v2/
-# 特性：零软链、无 LUKS / 无 7z、幂等跳过、配置自动同步（加 --keep-configs 保留旧配置）、
+# 特性：零软链、幂等跳过、配置自动同步（加 --keep-configs 保留旧配置）、
 #       sd-scripts 强制锁定 commit、底模优先复用本地 /root/models 或 /root/autodl-fs，
 #       缺失时自动从 hf-mirror.com 拉取。
 # 用法: bash scripts/01_stage_to_tmp.sh [--keep-configs]

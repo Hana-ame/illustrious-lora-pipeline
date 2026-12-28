@@ -1,6 +1,6 @@
 # tsukiyo_v2 Clean Pipeline (`v2-clean-pipeline`, `hf-mirror` 版)
 
-全量本地 `/root/autodl-tmp/tsukiyo_v2/` 隔离 + **`hf-mirror.com` 直接拉取数据集与底模（不再使用 LUKS / `.7z`）** + 两阶段全显存常驻 + 独立单职责脚本 + 每 epoch 留档，不魔改上游 `kohya-ss/sd-scripts`。
+全量本地 `/root/autodl-tmp/tsukiyo_v2/` 隔离 + **`hf-mirror.com` 直接拉取数据集与底模** + 两阶段全显存常驻 + 独立单职责脚本 + 每 epoch 留档，不魔改上游 `kohya-ss/sd-scripts`。
 
 ## 目录结构
 
@@ -35,7 +35,7 @@ anima-style-lora/
 
 ## 标准运行顺序（全程免交互，一条命令跑完关机）
 
-无需 `cryptsetup`、无需手工输入密码。在 `screen` / `tmux` 中直接运行：
+在 `screen` / `tmux` 中直接运行：
 
 ```bash
 cd /root/autodl-tmp/tsukiyo_v2/anima-style-lora

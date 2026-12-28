@@ -1,4 +1,4 @@
-# tsukiyo_v2 数据集配置（hf-mirror 拉取版，无 LUKS）
+# tsukiyo_v2 数据集配置（hf-mirror 拉取版）
 # 默认 435 张 x num_repeats=1；BS=2 x GradAccum=2 => Global BS=4 => ~109 steps/epoch，10 epoch ≈ 1090 steps
 # 注意：使用 --cache_text_encoder_outputs_to_disk 时 shuffle_caption 需为 false
 # 原图零离线预缩放（不含 prepare_dataset.py）：
