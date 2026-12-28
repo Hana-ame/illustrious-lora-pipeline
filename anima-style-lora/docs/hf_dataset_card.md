@@ -1,6 +1,5 @@
 ---
 license: other
-private: true
 language:
   - zh
   - en
@@ -43,8 +42,8 @@ data/
 ## 用途与限制
 
 - 仅用于个人学习、研究目的的画师风格 LoRA 训练；原图版权归原作者所有，请勿再分发原图或训练产物。
-- 本仓库为 **private** 数据集仓库；若需在云 GPU 机器上使用，请在具备访问权限的环境中下载。
-- 训练脚本与流程见本地项目 `anima-style-lora`（`scripts/prepare_dataset.py`、`scripts/tag_wd14.py`、`scripts/train_anima_lora.sh`、`scripts/cloud_bootstrap.sh`）。
+- 公开托管于 HuggingFace datasets（`Hana-ame/anima-tsukiyo-lora-dataset`）；云 GPU 机器可直接下载。
+- 训练脚本与流程见 GitHub 仓库 `Hana-ame/illustrious-lora-pipeline`（`scripts/prepare_dataset.py`、`scripts/tag_wd14.py`、`scripts/train_anima_lora.sh`、`scripts/cloud_bootstrap.sh`）。
 
 ## 数据来源
 
