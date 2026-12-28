@@ -21,13 +21,13 @@
 | WAI-ANIMA v1.0（出图/测试用） | `models/diffusion_models/WAI-ANIMA1.safetensors` | 与 Civitai 2544636 / version 2983680 的 `WAI-ANIMA1.safetensors` SHA256 一致 |
 | WD14 打标模型 | `models/wd14/model.onnx`、`selected_tags.csv` | 仅重新打标时需要；训练不需要 |
 | 训练入口 | `scripts/train_anima_lora.sh` + `configs/train.env` | 官方 `kohya-ss/sd-scripts` 的 `anima_train_network.py`（不是 SDXL 的脚本） |
-| 云机一键启动 | `scripts/autodl_oneclick.sh`、`scripts/cloud_bootstrap.sh`、`scripts/setup_sd_scripts.sh` | 一个脚本：解密数据集到本地盘 → PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts 与依赖 → 优先从文件存储复制核心模型并校验（缺则 hf-mirror 下载）→ 全量预检失败即停 → 默认按 `RANKS="32 64 128"` 顺序跑 rank sweep（每 rank `EPOCHS=10` 完整 0–10，逐轮生成样本/拼图并同步留档；`RANKS=32 EPOCHS=1` 可快速冒烟）；默认跳过 WAI |
-| AutoDL 适配 | `scripts/autodl_*.sh`、`docs/autodl_deployment.md` | 代码走 GitHub clone（文件存储不放代码包）、本地盘守卫、HF/TMP 缓存到数据盘、每 epoch 同步 outputs 回文件存储、可选自动关机 |
+| 云机一键启动 | `scripts/autodl_oneclick.sh`、`scripts/cloud_bootstrap.sh`、`scripts/setup_sd_scripts.sh` | 一个脚本：解密数据集到本地盘 → PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts 与依赖 → 优先从文件存储复制核心模型并校验（缺则 hf-mirror 下载）→ 全量预检失败即停 → 默认按 `RANKS="32 64 128"` 顺序跑 rank sweep（每 rank `EPOCHS=10` 完整 0–10，逐轮生成样本/拼图并同步留档；每个 LoRA checkpoint 生成即上传 HuggingFace；`RANKS=32 EPOCHS=1` 可快速冒烟）；默认跳过 WAI |
+| AutoDL 适配 | `scripts/autodl_*.sh`、`scripts/upload_lora_to_hf.*`、`docs/autodl_deployment.md` | 代码走 GitHub clone（文件存储不放代码包）、本地盘守卫、HF/TMP 缓存到数据盘、每 epoch 同步样本回文件存储（LoRA 上传 HF，自动对上传进程加载 AutoDL 学术加速代理，不写入 20GB 文件存储）、可选自动关机 |
 | 预检 | `scripts/verify_assets.py` | 校验 435 张图、字幕、模型大小/SHA256、dataset.toml |
 
 ## 云端开训（AutoDL 适配）
 
-> 依据 2026-12-28 全量读取的 AutoDL 帮助文档（93 页）适配；完整检查清单见 [docs/autodl_deployment.md](docs/autodl_deployment.md)。**默认按 `RANKS="32 64 128"` 顺序扫 rank：每个 rank 跑完整 epoch 00–10（每轮训练后生成 48 张样本图、立即拼出该轮 `epoch_XX_weight_sweep.jpg` 并同步文件存储留档，再进下一轮；全部结束检查 488 格）。rank/alpha 均默认=32/64/128 对应值，LR=2e-5，保存精度 bf16。需要先压测可显式 `RANKS=32 EPOCHS=1` 冒烟。**
+> 依据 2026-12-28 全量读取的 AutoDL 帮助文档（93 页）适配；完整检查清单见 [docs/autodl_deployment.md](docs/autodl_deployment.md)。**默认按 `RANKS="32 64 128"` 顺序扫 rank：每个 rank 跑完整 epoch 00–10（每轮训练后立即把编号 LoRA checkpoint 上传到 HuggingFace 私有仓库 `Hana-ame/anima-tsukiyo-lora`，再生成 48 张样本图、拼出该轮 `epoch_XX_weight_sweep.jpg` 并同步文件存储留档，再进下一轮；全部结束检查 488 格）。rank/alpha 均默认=32/64/128 对应值，LR=2e-5，保存精度 bf16。LoRA 默认不写入 20GB 的 `/root/autodl-fs`，只在本地 50GB 盘留一份用于续跑/出图。需要先压测可显式 `RANKS=32 EPOCHS=1` 冒烟；HF token 从运行环境的 `HF_TOKEN` / `HF_TOKEN_FILE` 或 HF token 存储读取（不写进仓库）。**
 
 关键约束（官方文档）：
 - `/root/autodl-fs`：网络共享存储，可靠、实例释放后仍在，但 IO 一般、小文件慢、20GB 内免费（超出 ¥0.01/GB/日），**只放模型/加密数据包/输出备份**，不在上面解压或训练；账号连续 3 个月未登录或欠费 >50 元会被清空。
@@ -42,18 +42,20 @@
 # 1) 按 AutoDL 官方文档先开启学术加速（GitHub clone 前）
 source /etc/network_turbo
 git clone --depth 1 https://github.com/Hana-ame/illustrious-lora-pipeline.git /root/autodl-tmp/tsukiyo_run
-# 2) 单脚本完成：解密数据集到本地盘 → bootstrap → 默认 RANKS="32 64 128"、每 rank EPOCHS=10；每个 rank 的 epoch 00 + 每轮 48 张图与拼图逐轮归档
+# 2) 单脚本完成：解密数据集到本地盘 → bootstrap → 默认 RANKS="32 64 128"、每 rank EPOCHS=10；每个 LoRA 生成即上传 HuggingFace，样本逐轮归档到文件存储（LoRA 不进 20GB 文件存储）
+#    先在当前终端提供 HF token（不落盘/不进仓库，二选一）：
+read -rsp 'HF token: ' HF_TOKEN; echo; export HF_TOKEN   # 或 export HF_TOKEN_FILE=/root/autodl-tmp/hf_token
 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
 # 3) 可选：全部 rank 成功后自动关机（默认就是 32→64→128 完整跑；想先冒烟用 RANKS=32 EPOCHS=1；只跑 32 用 RANKS=32）
 RANKS="32 64 128" EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
 ```
 
 - **学术加速（官方《学术资源加速》文档）**：在实例终端访问 GitHub 前先 `source /etc/network_turbo`；使用完建议 `unset http_proxy && unset https_proxy`，避免影响正常网络。`autodl_oneclick.sh` 在 clone/update 仓库前会自动 `source /etc/network_turbo`，`setup_sd_scripts.sh` 在拉取 sd-scripts 的 GitHub fetch/clone 前自动加载、clone 完成后在 pip 安装前取消代理（`AUTODL_USE_TURBO=0` 可关闭）。
-- `scripts/autodl_oneclick.sh` 会自动从 `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` 解密解压到本地盘（已存在则跳过；缺 `7z` 自动安装 p7zip-full；密码交互式隐藏输入，也支持 `DATASET_7Z_PASSWORD_FILE` / `DATASET_7Z_PASSWORD`），随后调 `cloud_bootstrap.sh` 并进入 `autodl_run_epoch_comparison.sh`；默认 `RANKS="32 64 128"`、`EPOCHS=10`（每 rank 完整 0–10 逐轮留图归档），可透传 `RANKS` / `EPOCHS` / `AUTO_SHUTDOWN` 等变量；`RANKS=32 EPOCHS=1` 可先冒烟，`RANKS=32` 只跑 32。
+- `scripts/autodl_oneclick.sh` 会自动从 `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` 解密解压到本地盘（已存在则跳过；缺 `7z` 自动安装 p7zip-full；密码交互式隐藏输入，也支持 `DATASET_7Z_PASSWORD_FILE` / `DATASET_7Z_PASSWORD`），随后调 `cloud_bootstrap.sh` 并进入 `autodl_run_epoch_comparison.sh`；默认 `RANKS="32 64 128"`、`EPOCHS=10`（每 rank 完整 0–10 逐轮留图归档），默认 `HF_UPLOAD_LORA=1` 把每个 LoRA 立即上传 HuggingFace（默认私有仓库 `Hana-ame/anima-tsukiyo-lora`，可用 `HF_LORA_REPO` 改；token 从运行环境读取，不写入仓库），LoRA 不再镜像到文件存储；可透传 `RANKS` / `EPOCHS` / `AUTO_SHUTDOWN` 等变量；`RANKS=32 EPOCHS=1` 可先冒烟，`RANKS=32` 只跑 32。
 - `scripts/run_rank_sweep.sh` 按 `RANKS` 顺序执行 `run_epoch_comparison.sh`：每个 rank 使用 `alpha=rank`、`lr=LEARNING_RATE`，输出与样本完全隔离在 `outputs/rank_sweep/rank_<n>/{lora,samples}/`（重跑同一命令按 rank/epoch 断点续跑；`RANKS="64 128"` 可跳过已完成的 32）。
-- `scripts/autodl_run_epoch_comparison.sh` 会拒绝在 `/root/autodl-fs` 或 30GB 系统盘运行，自动把 `HF_HOME`/`TMPDIR` 指到 `/root/autodl-tmp/cache`，检查本地盘余量；rank 00 基线生成后、每个 epoch 的 48 张样本 + `epoch_XX_weight_sweep.jpg` 生成后、以及结束时把 `outputs/` 中**LoRA checkpoint 与样本**同步到 `/root/autodl-fs/tsukiyo_outputs/`（可用 `AUTODL_SYNC_DEST` 改，不删除目标已有文件）；`*-state` 训练状态目录只留本地盘用于续跑，默认不同步到文件存储（`AUTODL_SYNC_STATES=1` 可打开）；同步前做配额预估，默认整个文件存储超过 `AUTODL_FS_BUDGET_GB=19`GB 就拒绝复制并报错退出；失败时即使没开自动关机也会尝试把已有输出同步回去。
+- `scripts/autodl_run_epoch_comparison.sh` 会拒绝在 `/root/autodl-fs` 或 30GB 系统盘运行，自动把 `HF_HOME`/`TMPDIR` 指到 `/root/autodl-tmp/cache`，检查本地盘余量；默认 `HF_UPLOAD_LORA=1`，启动前先执行 `upload_lora_to_hf.sh --check` 验证 token 与仓库；每个 epoch 的编号 checkpoint 与最后 epoch 的无编号 checkpoint 在生成后立即上传（远端 size 校验通过才继续；失败 exit 13 保留本地副本可重试），随后才生成该轮样本；`AUTODL_SYNC_LORAS=0` 默认开启，`/root/autodl-fs/tsukiyo_outputs/` 只同步样本/拼图/报告，`*.safetensors` 与 `*-state*` 都不写入 20GB 文件存储；同步前仍做配额预估，整个文件存储超过 `AUTODL_FS_BUDGET_GB=19`GB 拒绝复制；`AUTODL_SYNC_STATES=1` 可打开 state 同步，`HF_UPLOAD_LORA=0` 可关闭 HF 上传并回退为把 LoRA 同步到文件存储（注意 20GB 配额）；失败时即使没开自动关机也会尝试把已有输出同步回去。
 - `scripts/cloud_bootstrap.sh` 先跑 `verify_assets.py --dataset-only` 再准备模型：优先从 `/root/autodl-fs` 复制同名核心模型到本地盘并校验大小/SHA256（符合官方“文件存储存重要数据、训练前拷到本地盘”的建议），文件存储缺失/损坏时才从 `hf-mirror.com` 下载；默认只下三件套（约 5.6GB），WAI-ANIMA1 需 `INCLUDE_WAI=1`；末尾全量 `verify_assets.py` 失败直接退出，不带着错误配置开卡训练。
-- 产出：每个 rank 独立目录 `outputs/rank_sweep/rank_<n>/lora/tsukiyo_style_anima_v1_r<n>-000001.safetensors` … `-000010.safetensors`（逐 epoch 快照，bf16 保存约 92/184/368MB per file for 32/64/128）；评测图/拼图/488 格 `cartesian_report.json` 在 `outputs/rank_sweep/rank_<n>/samples/`；中断复原见下文。核心逐 epoch 脚本仍是 `scripts/run_epoch_comparison.sh`，但 AutoDL 上建议始终走 `autodl_oneclick.sh` / `autodl_run_epoch_comparison.sh`。
+- 产出：每个 rank 独立目录 `outputs/rank_sweep/rank_<n>/lora/tsukiyo_style_anima_v1_r<n>-000001.safetensors` … `-000010.safetensors`（逐 epoch 快照，bf16 保存约 92/184/368MB per file for 32/64/128）以及无编号最终模型 `<output_name>.safetensors`；这些 LoRA 逐个上传到 `HF_LORA_REPO`（默认 `Hana-ame/anima-tsukiyo-lora`，私有）的 `rank_<n>/<filename>`，默认不镜像到 `/root/autodl-fs`，只在本地 50GB 盘保留一份用于续跑/重采样；评测图/拼图/488 格 `cartesian_report.json` 在 `outputs/rank_sweep/rank_<n>/samples/` 并同步到文件存储；中断复原见下文。核心逐 epoch 脚本仍是 `scripts/run_epoch_comparison.sh`，但 AutoDL 上建议始终走 `autodl_oneclick.sh` / `autodl_run_epoch_comparison.sh`。
 
 **时间/成本估算**：不要沿用旧固定估算。默认 3 个 rank ×（435 张 × 10 epoch = 4350 step）+ 3×488 张评测图（每 rank 8 基线 + 10×48；出图可能占大头），总训练步数和费用约为单 rank 的 3 倍；如先 `RANKS=32 EPOCHS=1` 冒烟，记录真实 `s/it` 与单张出图耗时，再按 3090 实时时价（参考 ¥1.7/h）估算。无卡模式 ¥0.1/h，不能用于 GPU 训练。先只跑 rank 32 用 `RANKS=32`，结果不够再 `RANKS="64 128"` 续跑。
 
@@ -64,6 +66,8 @@ RANKS="32 64 128" EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/an
 - `LEARNING_RATE`（默认 2e-5）：Anima 对高 LR 敏感，不要沿用 SDXL 的 1e-4；需要调整只用环境变量覆盖或改 `configs/train.env`。
 - `SAVE_PRECISION`（默认 bf16）：`--save_precision bf16` 把 LoRA 文件体积减半，训练本身仍由 `MIXED_PRECISION=bf16` 控制；设为空可回到 sd-scripts 默认 FP32。
 - `RANKS`（默认 `32 64 128`）：`scripts/run_rank_sweep.sh` 依次训练的 rank 列表；每个 rank `alpha=rank`、独立 `outputs/rank_sweep/rank_<n>/{lora,samples}/`。`RANKS=32` 只跑 32，`RANKS="64 128"` 跳过 32 续跑后续 rank；非法/重复 rank 会直接拒绝。
+- `HF_UPLOAD_LORA`（默认 1）：每个 LoRA checkpoint 生成后立即上传 HuggingFace；启动前用 `upload_lora_to_hf.sh --check` 预检 token/仓库，失败 exit 13 不进入训练。`HF_LORA_REPO`（默认 `Hana-ame/anima-tsukiyo-lora`）、`HF_LORA_PRIVATE=1`、`HF_LORA_REPO_TYPE=model`；token 从 `HF_TOKEN` / `HF_TOKEN_FILE` / `HF_HOME/token` / `~/.cache/huggingface/token` 读取，永不写入仓库或日志。上传远端同 size 会幂等跳过。
+- `AUTODL_SYNC_LORAS`（默认在 HF 上传开启时为 0）：是否把 `*.safetensors` LoRA 镜像到 `/root/autodl-fs`；默认 0（只传 HF，不占 20GB）；`HF_UPLOAD_LORA=0` 时回退为 1。
 - `GRADIENT_CHECKPOINTING_SKIP_BLOCKS`（默认 0）：16GB 卡可试 7（约 +3GB 显存，略快），OOM 就回 0。
 - `BLOCKS_TO_SWAP`（默认 0）：实在 OOM 才设 >0（CPU↔GPU 换块，会变慢）。
 - `QWEN_IMAGE_VAE_2D=1`：官方推荐的 2D VAE 路径，缓存更快、VAE 峰值显存约 1/3。
@@ -75,7 +79,7 @@ RANKS="32 64 128" EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/an
 - **必须 bf16**：fp16 在 Anima 上会 NaN；`--fp8_base` 对 Anima 不支持（会被脚本忽略/警告）。
 - `--cache_text_encoder_outputs` 与 `shuffle_caption`、`caption_tag_dropout_rate`、`token_warmup_step`、`caption_dropout_rate>0` 互斥；本项目 `dataset.toml` 已设 `shuffle_caption=false` 且移除了 `caption_dropout_rate`（预检脚本会拦截 >0 的配置）。
 - 训练用 `anima_train_network.py` + `--network_module networks.lora_anima`，**不是** SDXL/Illustrious 的 `sdxl_train_network.py`。
-- 出图验证：ComfyUI 用 Anima 工作流加载 `anima-base-v1.0.safetensors`（或 `WAI-ANIMA1.safetensors`）+ Qwen3 TE + Qwen-Image VAE，挂 `outputs/rank_sweep/rank_32/lora/tsukiyo_style_anima_v1_r32.safetensors`（或对应 rank/epoch checkpoint），提示词以 `tsukiyo_style, 1girl, solo, ...` 开头；若用 WAI-ANIMA 出图，验证风格泛化更直观。
+- 出图验证：ComfyUI 用 Anima 工作流加载 `anima-base-v1.0.safetensors`（或 `WAI-ANIMA1.safetensors`）+ Qwen3 TE + Qwen-Image VAE，挂 `outputs/rank_sweep/rank_32/lora/tsukiyo_style_anima_v1_r32.safetensors`（或对应 rank/epoch checkpoint；也可从 HuggingFace 私有仓库 `Hana-ame/anima-tsukiyo-lora` 的 `rank_<n>/<filename>` 下载），提示词以 `tsukiyo_style, 1girl, solo, ...` 开头；若用 WAI-ANIMA 出图，验证风格泛化更直观。
 - 数据来源为 e-hentai 画师画集，仅用于个人本地/自控环境/合规租卡训练，勿再分发原图或模型；在 AutoDL 上仅运行你有权使用且平台条款允许的数据（详见 AutoDL 合规说明）。
 - `data/00_raw_original/` 原图保留不动；`data/01_dataset/` 是训练用规范化副本（去重/跳过损坏/过小图，详见 `_dataset_stats.json`）。
 - 本机（Windows）仅完成数据/模型准备，未在本地跑训练；本地验证脚本：`python scripts/verify_assets.py --skip-hash`。
@@ -91,7 +95,7 @@ RANKS="32 64 128" EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/an
 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
 ```
 
-脚本会按 `RANKS` 顺序自动化（每 rank 完全隔离在 `outputs/rank_sweep/rank_<n>/`）：先生成 `samples/epoch_00_baseline`（无 LoRA 基线，8 张）并同步留档 → 第 1 个 epoch 训练完成后生成 `samples/epoch_01` 的 48 张全组合图，立即重建 `epoch_01_weight_sweep.jpg` 并同步留档 → 用 `--save_state`/`--resume` 续训第 2…10 个 epoch，每完成一个 epoch 立刻生成该 epoch 的 48 张全组合图、该轮拼图并同步归档 → 最后重建跨 epoch 拼图 `samples/epoch_00-10_compare.jpg` 并检查 488 格完整性 → 进入下一个 rank。
+脚本会按 `RANKS` 顺序自动化（每 rank 完全隔离在 `outputs/rank_sweep/rank_<n>/`）：先生成 `samples/epoch_00_baseline`（无 LoRA 基线，8 张）并同步样本留档 → 第 1 个 epoch 训练完成后立即把编号 LoRA checkpoint 上传到 HuggingFace（失败会停止并保留本地副本）→ 生成 `samples/epoch_01` 的 48 张全组合图，立即重建 `epoch_01_weight_sweep.jpg` 并把样本同步留档（LoRA 本身不进 20GB 文件存储）→ 用 `--save_state`/`--resume` 续训第 2…10 个 epoch，每完成一个 epoch 立即上传 LoRA、生成该 epoch 的 48 张全组合图、该轮拼图并同步样本归档 → 最后再上传无编号最终模型、重建跨 epoch 拼图 `samples/epoch_00-10_compare.jpg` 并检查 488 格完整性 → 进入下一个 rank。**LoRA（3 rank 各 11 个文件，约 7.1GB）留本地 50GB 盘并逐一上传 HF，不写入 20GB 文件存储。**
 
 **10 epoch 全笛卡尔积方案（每个 rank 各一份）**：`epoch(1–10) × weight(0.2/0.4/0.6/0.8/1.0/1.2) × prompt/seed(8 条)` = 每个 epoch `48` 张、10 个 epoch `480` 张；加上 `epoch_00_baseline` 的 8 张基线，**每个 rank 总计 488 张**（默认 3 个 rank 共 1464 张）。每个组合恰好一张图：
 
@@ -110,7 +114,8 @@ SSH 断开、Ctrl-C 或机器重启后，**在 AutoDL 上直接重新执行 `bas
 - 训练中断在 epoch 1 → 从头重跑（旧的 state 与 `.prev` 备份一起移到 `.stale`）；中断在 epoch e≥2 → 校验 state 目录（`train_state.json` 的 `current_epoch == e-1`，且 `model.safetensors`、`optimizer.bin`、`scheduler.bin`、`random_states_0.pkl` 均存在且未截断）后 `--resume` 继续；state 写入中断时从 `*-state.prev` 原子恢复；备份 state 时先复制到临时目录校验通过再原子替换，且不会覆盖已经有效的备份；
 - 训练完成且 state 已推进到 epoch e，但编号快照缺失 → 用无编号 `<output_name>.safetensors`（校验 `ss_epoch == e`）原子补回；若只有无编号 checkpoint 而 state 未到 e（保存中途崩溃的边界），则从 `.prev` 恢复并重训该 epoch，不会误跳过；
 - 样本目录中 8 个 seed 齐全、每张图片都能用 Pillow 完整解码且尺寸为 832×1216 → 跳过；缺图/截断/尺寸不符/重复 → 清空该目录后重生成，避免重复 seed；
-- 每个 epoch 的 48 张样本和 `epoch_XX_weight_sweep.jpg` 生成后立即把 LoRA 与样本镜像到文件存储（**`*-state`/`*-state.prev` 默认只留本地盘，不同步**）；同步前做全盘配额预估，默认整个 `/root/autodl-fs` 超过 19GB 就直接拒绝并报错，防止碰到 20GB 免费上限；末尾再重建全量拼图和 488 格笛卡尔积报告（拼图失败会直接报错，不再静默继续）；`outputs/.run_epoch_comparison.lock` 防两个主入口同时跑，锁 fd 不会被子进程继承；锁冲突使用专用退出码 75（与训练脚本 1–15 常规退出码区分，AutoDL wrapper 不会因此触发失败同步或自动关机）；只在 `LR_SCHEDULER=constant` 时允许逐 epoch 续训（其它调度器会丢调度进度，直接拒绝运行）。
+- 每个 epoch 的 48 张样本和 `epoch_XX_weight_sweep.jpg` 生成后立即把**样本**镜像到文件存储（LoRA 默认不上传文件存储，走 HF；`*-state`/`*-state.prev` 只留本地盘）；同步前做全盘配额预估，默认整个 `/root/autodl-fs` 超过 19GB 就直接拒绝并报错，防止碰到 20GB 免费上限；末尾再重建全量拼图和 488 格笛卡尔积报告（拼图失败会直接报错，不再静默继续）；`outputs/.run_epoch_comparison.lock` 防两个主入口同时跑，锁 fd 不会被子进程继承；锁冲突使用专用退出码 75（与训练脚本 1–15 常规退出码区分，AutoDL wrapper 不会因此触发失败同步或自动关机）；只在 `LR_SCHEDULER=constant` 时允许逐 epoch 续训（其它调度器会丢调度进度，直接拒绝运行）。
+- **HuggingFace 上传**：`HF_UPLOAD_LORA=1` 时在训练开始前预检 token/仓库，每轮编号 checkpoint 与最终无编号 checkpoint 生成后立即上传到 `HF_LORA_REPO` 的 `rank_<n>/<filename>`（`scripts/upload_lora_to_hf.py`；`HF_TOKEN` / `HF_TOKEN_FILE` / HF token 存储由运行环境提供，不落仓库/日志）；上传失败退出码 13 且保留本地副本，重跑会续传/幂等跳过（远端 size 与本地一致时不重复上传）。
 - AutoDL wrapper 对信号中断（Ctrl-C/SIGTERM/SIGHUP）按非零失败处理（rc=130/143/129），不会误把中断当成成功去触发 `AUTO_SHUTDOWN=1`；若开启 `AUTO_SHUTDOWN_ON_ERROR=1`，中断会先尝试同步已有输出再关机。
 
 主轴（rank 32/64/128 顺序扫描）完成后，可选超参探索（学习率、caption dropout、优化器等）见 `FROM_SCRATCH.md` 第 7.5 节。
@@ -148,7 +153,7 @@ bash scripts/generate_anima_samples.sh outputs/samples/epoch_01/weights/w_1.00 o
 
 逐 epoch 续训时，`RESUME` 指向的 `*-state` 目录恢复 model / optimizer / LR scheduler / Python、torch、CUDA、numpy RNG 状态；`INITIAL_EPOCH` 指定本次训练的 epoch 序号（1-based），`SNAPSHOT_EPOCH_CKPT=1` 会生成该 epoch 的 `*-00000e.safetensors`。只把上一轮 LoRA 权重作为 `--network_weights` 继续训练不等价，因为优化器动量、LR 调度器和随机状态会重置。
 
-样本目录：每个 rank 的 488 张全笛卡尔积图约 0.8–1.2 GB，3 rank 合计约 2.4–3.6 GB；训练 wrapper 会把 `outputs/` 镜像到 `/root/autodl-fs/tsukiyo_outputs/`（只含 LoRA/样本，`*-state` 留本地盘；同步前按全盘 19GB 预算拦截，绝不传超 20GB），确认本地下载/备份完成后才考虑清理云端临时目录；训练检查点和 state 保留在云端本地盘（关机后数据保留 15 天），方便继续加 epoch。rank 32/64/128 默认 bf16 产物：LoRA 文件约 7.1GB（11 个/rank）+ 样本约 2.4–3.6GB，加上现有模型/数据集约 7GB，文件存储约 16.5–17.7GB < 20GB。
+样本目录：每个 rank 的 488 张全笛卡尔积图约 0.8–1.2 GB，3 rank 合计约 2.4–3.6 GB；训练 wrapper 会把 `outputs/` 中的**样本**镜像到 `/root/autodl-fs/tsukiyo_outputs/`（`*.safetensors` LoRA 默认不进文件存储，走 HF 上传；`*-state` 也留本地盘；同步前按全盘 19GB 预算拦截，绝不传超 20GB），确认本地下载/备份完成后才考虑清理云端临时目录；训练检查点和 state 保留在云端本地盘（关机后数据保留 15 天），方便继续加 epoch。rank 32/64/128 默认 bf16 LoRA 约 7.1GB（每个 rank 11 个文件：10 个编号 + 1 个无编号最终）留在本地 50GB 盘并逐个上传 HF；文件存储只有样本约 2.4–3.6GB + 现有模型/数据集约 7GB ≈ **9.4–10.6GB < 20GB**（另有 19GB 硬预算拦截）。上传确认后若不再需要本地重采样/续跑，可手动删除已上传的本地 LoRA 副本进一步释放本地盘；`/root/autodl-fs` 本来就不会收到 LoRA。
 
 ## Pixiv 补充数据（LUKS 镜像，仅本地/自控环境）
 

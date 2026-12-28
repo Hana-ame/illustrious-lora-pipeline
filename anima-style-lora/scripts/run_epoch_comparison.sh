@@ -47,6 +47,21 @@ log() {
   printf '%s %s\n' "$(date '+%F %T')" "$*" | tee -a "$LOG_FILE" 9>&-
 }
 
+upload_lora_to_hf() {
+  local file="$1"
+  [[ "${HF_UPLOAD_LORA:-0}" == "1" ]] || return 0
+  if [[ ! -f "$file" ]]; then
+    log "[orchestrate] ERROR: HuggingFace upload source missing: $file"
+    exit 13
+  fi
+  log "[hf] uploading $(basename "$file") -> ${HF_LORA_REPO:-unset} (${HF_LORA_REPO_TYPE:-model}, private=${HF_LORA_PRIVATE:-1})"
+  if ! bash "$PROJECT_DIR/scripts/upload_lora_to_hf.sh" "$file" 9>&- >>"$LOG_FILE" 2>&1; then
+    log "[orchestrate] ERROR: HuggingFace upload failed for $file; local copy kept, rerun to retry"
+    exit 13
+  fi
+  log "[hf] upload complete: $(basename "$file")"
+}
+
 if [[ "${LR_SCHEDULER:-constant}" != "constant" && "${ALLOW_NON_CONSTANT_LR:-0}" != "1" ]]; then
   log "[orchestrate] ERROR: epoch-by-epoch --resume is only equivalent to continuous training with LR_SCHEDULER=constant (got LR_SCHEDULER=${LR_SCHEDULER:-unset}). Set ALLOW_NON_CONSTANT_LR=1 only if you understand the LR schedule restarts each epoch."
   exit 2
@@ -133,7 +148,16 @@ atomic_copy_state_dir() {
   return 0
 }
 
-log "[orchestrate] start/resume EPOCHS=$EPOCHS output=$OUTPUT_DIR samples=$SAMPLES_ROOT"
+log "[orchestrate] start/resume EPOCHS=$EPOCHS output=$OUTPUT_DIR samples=$SAMPLES_ROOT hf_upload_lora=${HF_UPLOAD_LORA:-0} hf_repo=${HF_LORA_REPO:-unset}"
+
+if [[ "${HF_UPLOAD_LORA:-0}" == "1" ]]; then
+  log "[hf] preflight token/repo: repo=${HF_LORA_REPO:-unset} repo_type=${HF_LORA_REPO_TYPE:-model} private=${HF_LORA_PRIVATE:-1}"
+  if ! bash "$PROJECT_DIR/scripts/upload_lora_to_hf.sh" --check 9>&- >>"$LOG_FILE" 2>&1; then
+    log "[orchestrate] ERROR: HuggingFace preflight failed (set HF_TOKEN/HF_TOKEN_FILE with write access to ${HF_LORA_REPO:-unset}, or HF_UPLOAD_LORA=0)"
+    exit 13
+  fi
+  log "[hf] preflight OK"
+fi
 
 if [[ "${SKIP_BASELINE:-0}" != "1" ]]; then
   base_dir="$SAMPLES_ROOT/epoch_00_baseline"
@@ -242,6 +266,11 @@ for e in $(seq 1 "$EPOCHS"); do
       exit 5
     fi
     log "[train] epoch $e: valid checkpoint ready: $ckpt"
+  fi
+
+  upload_lora_to_hf "$ckpt"
+  if [[ "$e" -eq "$EPOCHS" ]] && checkpoint_ok "$FINAL_UNNUM" "$e"; then
+    upload_lora_to_hf "$FINAL_UNNUM"
   fi
 
   log "[samples] epoch $e: ensuring full Cartesian grid (6 weights x 8 prompt/seed)"

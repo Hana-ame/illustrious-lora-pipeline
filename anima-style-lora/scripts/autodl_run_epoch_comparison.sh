@@ -6,6 +6,8 @@
 #   2. Sets HF_HOME / TMPDIR onto /root/autodl-tmp/cache and checks free space before renting GPU time.
 #   3. Mirrors outputs to durable file storage after every epoch and at the end
 #      (default: /root/autodl-fs/tsukiyo_outputs; override AUTODL_SYNC_DEST).
+#      LoRAs are uploaded to HuggingFace by default and excluded from file storage (AUTODL_SYNC_LORAS=0);
+#      set HF_UPLOAD_LORA=0 to disable HF upload and mirror LoRAs to file storage instead.
 #   4. Optional auto power-off: AUTO_SHUTDOWN=1 after success, AUTO_SHUTDOWN_ON_ERROR=1 after failure.
 #
 # Usage (from /root/autodl-tmp/tsukiyo_run):
@@ -32,6 +34,16 @@ fi
 
 SYNC_AFTER_EPOCH="${AUTODL_SYNC_AFTER_EPOCH:-1}"
 SYNC_DEST="${AUTODL_SYNC_DEST:-$AUTODL_FS_SYNC_DIR}"
+# Default: upload every LoRA checkpoint to HuggingFace promptly, and do NOT mirror LoRA
+# files into the 20GB /root/autodl-fs; only samples go there (state stays local too).
+HF_UPLOAD_LORA="${HF_UPLOAD_LORA:-1}"
+export HF_UPLOAD_LORA
+if [[ "$HF_UPLOAD_LORA" == "1" ]]; then
+  AUTODL_SYNC_LORAS="${AUTODL_SYNC_LORAS:-0}"
+else
+  AUTODL_SYNC_LORAS="${AUTODL_SYNC_LORAS:-1}"
+fi
+export AUTODL_SYNC_LORAS
 if [[ "$SYNC_AFTER_EPOCH" == "1" ]]; then
   if [[ "$SYNC_DEST" == "$AUTODL_FS_DIR" || "$SYNC_DEST" == "$AUTODL_FS_DIR"/* ]]; then
     if ! autodl_fs_mounted "$AUTODL_FS_DIR"; then
@@ -98,5 +110,5 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 echo "[autodl] EPOCHS=${EPOCHS:-10} RANKS=${RANKS:-32 64 128} (use EPOCHS=1 RANKS=32 for first smoke test)"
-echo "[autodl] sync_after_epoch=$SYNC_AFTER_EPOCH sync_dest=$SYNC_DEST auto_shutdown=${AUTO_SHUTDOWN:-0} auto_shutdown_on_error=${AUTO_SHUTDOWN_ON_ERROR:-0}"
+echo "[autodl] sync_after_epoch=$SYNC_AFTER_EPOCH sync_dest=$SYNC_DEST sync_loras=$AUTODL_SYNC_LORAS hf_upload_lora=$HF_UPLOAD_LORA hf_repo=${HF_LORA_REPO:-Hana-ame/anima-tsukiyo-lora} auto_shutdown=${AUTO_SHUTDOWN:-0} auto_shutdown_on_error=${AUTO_SHUTDOWN_ON_ERROR:-0}"
 bash "$SCRIPT_DIR/run_rank_sweep.sh"

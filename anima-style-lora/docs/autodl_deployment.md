@@ -22,13 +22,17 @@ AutoDL 文件存储（/root/autodl-fs，慢但可靠，20GB 免费）
   tsukiyo_dataset_encrypted.7z      # 435 张加密数据集（约 1.28GB），训练前解密到本地盘
   tsukiyo_pixiv_supplement_luks.img # 历史文件，本 AutoDL 流程不使用
   SHA256SUMS.txt                    # 上述模型的校验清单
-  tsukiyo_outputs/                  # 从本地盘同步回来的 LoRA/样本备份（训练后产生；*-state 默认不同步）
+  tsukiyo_outputs/                  # 从本地盘同步回来的样本/拼图/report 备份（LoRA 上传 HF，*.safetensors 与 *-state 默认不写入）
   # 不在这里放任何代码包/临时包；总量保持 <20GB（同步前默认 19GB 硬预算拦截）
 
 本地数据盘（/root/autodl-tmp，50GB，无冗余）
   tsukiyo_run/                      # git clone 的仓库根目录（含 anima-style-lora/）
+  tsukiyo_run/anima-style-lora/outputs/rank_sweep/rank_<n>/lora/  # LoRA 与 state（本地保留，LoRA 生成即上传 HF）
   cache/huggingface/                # HF_HOME
   cache/tmp/                        # TMPDIR
+
+HuggingFace 私有仓库 Hana-ame/anima-tsukiyo-lora
+  rank_<n>/<filename>.safetensors   # 每个 epoch 编号 checkpoint + 最终无编号模型（约 7.1GB 总量）
 ```
 
 代码不再走文件存储：AutoDL 上直接 `git clone` GitHub 仓库（`https://github.com/Hana-ame/illustrious-lora-pipeline.git`）即可，GitHub 克隆足够快。
@@ -51,18 +55,20 @@ git clone --depth 1 https://github.com/Hana-ame/illustrious-lora-pipeline.git /r
 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
 ```
 
-> 官方文档要求访问 GitHub 前 `source /etc/network_turbo`，使用完建议 `unset http_proxy && unset https_proxy` 避免影响正常网络。脚本内部也会处理：`autodl_oneclick.sh` 在 clone/update 仓库前自动加载 `/etc/network_turbo` 并在之后 unset；`setup_sd_scripts.sh` 在拉取 sd-scripts 的 GitHub fetch/clone 前自动加载、clone 完成后在 pip 安装前 unset。`AUTODL_USE_TURBO=0` 可关闭这一默认行为。
+> 官方文档要求访问 GitHub/HuggingFace 前 `source /etc/network_turbo`，使用完建议 `unset http_proxy && unset https_proxy` 避免影响正常网络。脚本内部也会处理：`autodl_oneclick.sh` 在 clone/update 仓库前自动加载 `/etc/network_turbo` 并在之后 unset；`setup_sd_scripts.sh` 在拉取 sd-scripts 的 GitHub fetch/clone 前自动加载、clone 完成后在 pip 安装前 unset；`upload_lora_to_hf.sh` 在执行 HF 预检/上传前若检测到 `/etc/network_turbo` 会自动 source（仅影响该上传子进程；本地/非 AutoDL 无此文件则跳过）。`AUTODL_USE_TURBO=0` 可关闭这些行为。
 
 `autodl_oneclick.sh` 按顺序完成：
 
 1. 确认在 `/root/autodl-tmp` 本地盘；定位仓库（若从仓库外运行会自行 clone 到 `/root/autodl-tmp/tsukiyo_run`，clone 前自动 source `/etc/network_turbo`）。
 2. 若 `data/01_dataset` 不足 435 图 + 435 字幕：从 `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` 解密解压到本地盘项目目录（交互式隐藏输入密码；也支持 `DATASET_7Z_PASSWORD_FILE` / `DATASET_7Z_PASSWORD`）；若缺 `7z` 自动 `apt-get install p7zip-full`。已存在时跳过，不会重复解压。
 3. 调 `scripts/cloud_bootstrap.sh`：本地盘/空间检查 → PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts 与依赖 → **优先从 `/root/autodl-fs` 复制核心三模型到本地盘并校验大小+SHA256，缺失或损坏再回退 `hf-mirror.com` 下载** → 全量预检失败即停。
-4. 默认 `RANKS="32 64 128"` 顺序跑 rank sweep，每个 rank `EPOCHS=10` 完整 epoch 00–10：该 rank 的 `epoch_00_baseline` 8 张生成后立即同步；每轮训练完成后生成 48 张权重扫描图，立即拼出 `epoch_XX_weight_sweep.jpg` 并同步回 `/root/autodl-fs/tsukiyo_outputs/`（state 不同步，默认 19GB 预算保护 20GB 上限），再进下一轮；全部结束检查该 rank 488 格并生成跨 epoch 拼图，再进入下一个 rank。`RANKS=32 EPOCHS=1` 可只冒烟一个 rank 的第一个 epoch。
+4. 默认 `RANKS="32 64 128"` 顺序跑 rank sweep，每个 rank `EPOCHS=10` 完整 epoch 00–10：该 rank 的 `epoch_00_baseline` 8 张生成后立即同步样本；每轮训练完成后**先把该轮编号 LoRA checkpoint 上传 HuggingFace 并校验远端 size**，再生成 48 张权重扫描图、立即拼出 `epoch_XX_weight_sweep.jpg` 并只把样本/拼图同步回 `/root/autodl-fs/tsukiyo_outputs/`（`HF_UPLOAD_LORA=1` 默认 `AUTODL_SYNC_LORAS=0`，`*.safetensors` LoRA 与 state 都不进文件存储，默认 19GB 预算保护 20GB 上限），再进下一轮；全部结束检查该 rank 488 格并生成跨 epoch 拼图，再进入下一个 rank。`RANKS=32 EPOCHS=1` 可只冒烟一个 rank 的第一个 epoch。
 
-完整 32→64→128 并逐轮留档（默认就是 3 rank × 10 epoch；`AUTO_SHUTDOWN=1` 全部成功后自动关机）：
+完整 32→64→128 并逐轮留档（默认就是 3 rank × 10 epoch；`AUTO_SHUTDOWN=1` 全部成功后自动关机）。运行前先在终端提供 HF token（不写进仓库/命令历史）：
 
 ```bash
+read -rsp 'HF token: ' HF_TOKEN; echo; export HF_TOKEN
+# 可选：export HF_TOKEN_FILE=/root/autodl-tmp/hf_token（chmod 600）
 RANKS="32 64 128" EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
 ```
 
@@ -94,7 +100,7 @@ bash scripts/autodl_run_epoch_comparison.sh
 
 ## 完整 0–10 画图留档（默认可一键跑完）
 
-- [ ] 开 `screen` 或 `tmux`，直接跑默认 3 个 rank × 10 epoch（每 rank 488 张：epoch_00 基线 8 张 + 每轮 48 张，逐轮生成/拼图/同步；日志实时看 `outputs/rank_sweep/rank_<n>/samples/pipeline.log`）：
+- [ ] 开 `screen` 或 `tmux`，先 `read -rsp 'HF token: ' HF_TOKEN; echo; export HF_TOKEN`，再直接跑默认 3 个 rank × 10 epoch（每 rank 488 张：epoch_00 基线 8 张 + 每轮 48 张，逐轮生成/上传 LoRA/拼图/同步样本；日志实时看 `outputs/rank_sweep/rank_<n>/samples/pipeline.log`）：
   ```bash
   screen -S tsukiyo
   bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
@@ -113,7 +119,7 @@ bash scripts/autodl_run_epoch_comparison.sh
   - Ctrl-C/SIGTERM/SIGHUP 按失败处理（rc=130/143/129），不会误触发 `AUTO_SHUTDOWN=1`；若同时开了 `AUTO_SHUTDOWN_ON_ERROR=1`，会先同步已有输出再关机。
   - 默认不建议一开始就开 `AUTO_SHUTDOWN_ON_ERROR=1`，先看一次报错再决定。
 - [ ] 同步目的地可用 `AUTODL_SYNC_DEST=/root/autodl-fs/你的目录` 改；关闭同步用 `AUTODL_SYNC_AFTER_EPOCH=0`（不推荐在 AutoDL 上关闭，本地盘无冗余）。
-- [ ] 收尾：确认 `/root/autodl-fs/tsukiyo_outputs/` 有 `rank_sweep/rank_<n>/lora/`、`rank_sweep/rank_<n>/samples/`（含 `cartesian_report.json` 与拼图）等；`*-state` 只留本地盘。确认整个文件存储 <20GB；在控制台点“关机”（不要“释放”），确认实例已关机停止计费；15 天内如需继续可开机（GPU 不预留，可能需等待/迁移）。
+- [ ] 收尾：确认 `/root/autodl-fs/tsukiyo_outputs/` 有 `rank_sweep/rank_<n>/samples/`（含 `cartesian_report.json` 与拼图）且**没有 `*.safetensors` LoRA / `*-state`**；HF 私有仓库 `Hana-ame/anima-tsukiyo-lora` 的 `rank_<n>/` 下有每个编号 checkpoint 与最终无编号模型（3 rank × 11 个 = 33 个）；本地盘保留 `outputs/rank_sweep/rank_<n>/lora/` 的 LoRA + state（确认 HF 可下载后如需释放本地盘可手动删除已上传 LoRA 副本）。确认整个文件存储 <20GB（约 9.4–10.6GB：模型/数据约 7GB + 样本 2.4–3.6GB，LoRA 不占文件存储）；在控制台点“关机”（不要“释放”），确认实例已关机停止计费；15 天内如需继续可开机（GPU 不预留，可能需等待/迁移）。
 
 ## 关键环境变量
 
@@ -121,6 +127,11 @@ bash scripts/autodl_run_epoch_comparison.sh
 |---|---|---|
 | `RANKS` | `32 64 128` | rank sweep 顺序；每 rank `alpha=rank`、LR 2e-5、独立 `outputs/rank_sweep/rank_<n>/`；`RANKS=32` 单跑，`RANKS="64 128"` 续跑后续 rank |
 | `EPOCHS` | `10`（oneclick/wrapper/rank sweep 默认） | 每个 rank 跑 epoch 00–10，逐轮生成 48 张样本 + `epoch_XX_weight_sweep.jpg` 并同步归档；`RANKS=32 EPOCHS=1` 用于可选冒烟；续跑保持 10 自动跳过已完成 epoch |
+| `HF_UPLOAD_LORA` | `1` | 每个 LoRA checkpoint 生成后立即上传 HuggingFace；启动前 `upload_lora_to_hf.sh --check` 预检 token/仓库，失败 exit 13；`0` 关闭并回退为把 LoRA 同步文件存储（需自担 20GB 配额） |
+| `HF_LORA_REPO` | `Hana-ame/anima-tsukiyo-lora` | HF 私有模型仓库；remote 路径 `rank_<n>/<filename>` |
+| `HF_LORA_REPO_TYPE` / `HF_LORA_PRIVATE` | `model` / `1` | 仓库类型与创建私有标志 |
+| `HF_TOKEN` / `HF_TOKEN_FILE` | 无 | 运行期 HF token（也自动查 `HF_HOME/token`、`~/.cache/huggingface/token`、`~/.huggingface/token`）；不写入仓库/日志 |
+| `AUTODL_SYNC_LORAS` | `0`（HF 上传开启时；关闭上传时 `1`） | 是否把 `*.safetensors` LoRA 镜像到 `/root/autodl-fs`；默认 0，LoRA 只留本地盘 + HF，不占 20GB 文件存储 |
 | `AUTODL_SYNC_STATES` | `0` | 默认不同步 `*-state*`（只留本地盘续跑）；设为 `1` 才会镜像 state（注意 20GB 配额） |
 | `AUTODL_FS_BUDGET_GB` | `19` | `/root/autodl-fs` 全盘配额保护：同步前估算预计占用，超过即 exit 12 拒绝复制；设 `0` 关闭（不推荐） |
 | `AUTODL_USE_TURBO` | `1` | 在 GitHub clone/update、sd-scripts fetch/clone 前 source `/etc/network_turbo`，完成后 unset 代理；`0` 关闭 |
@@ -130,8 +141,8 @@ bash scripts/autodl_run_epoch_comparison.sh
 | `AUTODL_REPO_DIR` | `/root/autodl-tmp/tsukiyo_run` | 仓库克隆/运行目录（须在本地盘） |
 | `AUTODL_UPDATE_REPO` | `0` | `1` = 启动前 `git pull --ff-only` 更新代码 |
 | `AUTODL_SKIP_TRAIN` | `0` | `1` = 只做数据解密 + bootstrap，不进入训练 |
-| `AUTODL_SYNC_AFTER_EPOCH` | `1`（wrapper 内） | 每个 epoch 的样本+拼图生成后及结束时只同步 LoRA/样本到文件存储（`*-state` 默认排除；全盘超过 19GB 预算则拒绝）；核心 `run_epoch_comparison.sh` 默认 0 |
-| `AUTODL_SYNC_DEST` | `/root/autodl-fs/tsukiyo_outputs` | 输出备份目录 |
+| `AUTODL_SYNC_AFTER_EPOCH` | `1`（wrapper 内） | 每个 epoch 的样本+拼图生成后及结束时只同步样本/report 到文件存储（`*.safetensors` 与 `*-state` 默认排除；全盘超过 19GB 预算则拒绝）；核心 `run_epoch_comparison.sh` 默认 0 |
+| `AUTODL_SYNC_DEST` | `/root/autodl-fs/tsukiyo_outputs` | 样本备份目标目录 |
 | `AUTODL_MIN_FREE_GB` | `8`（训练 wrapper）/ `12`（bootstrap） | 本地盘最低剩余空间，低于则拒绝启动 |
 | `AUTO_SHUTDOWN` | `0` | `1` = 全部成功后 `/usr/bin/shutdown` |
 | `AUTO_SHUTDOWN_ON_ERROR` | `0` | `1` = 失败时也自动关机（需谨慎） |

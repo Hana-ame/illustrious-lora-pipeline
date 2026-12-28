@@ -11,6 +11,8 @@
 #       by default: they are only needed for resume on the same instance and would otherwise
 #       blow the 20GB free file-storage quota during the 32/64/128 rank sweep.
 #       Set AUTODL_SYNC_STATES=1 only if you intentionally want state dirs mirrored.
+#       LoRA *.safetensors stay off file storage when AUTODL_SYNC_LORAS=0 (default in the
+#       AutoDL wrapper when HF_UPLOAD_LORA=1): they are uploaded to HuggingFace instead.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -57,6 +59,10 @@ if [[ "${AUTODL_SYNC_STATES:-0}" != "1" ]]; then
     "--exclude=*-state.stale"
   )
 fi
+if [[ "${AUTODL_SYNC_LORAS:-1}" != "1" ]]; then
+  EXCLUDES+=("--exclude=*.safetensors")
+  echo "[sync] LoRA *.safetensors excluded from file storage (HF upload owns LoRA backups)"
+fi
 
 # Hard quota guard: never let the file-storage mirror push the whole /root/autodl-fs
 # over its 20GB free allowance. The estimate is conservative (no-delete destination,
@@ -79,6 +85,9 @@ if [[ "$BUDGET_GB" =~ ^[0-9]+([.][0-9]+)?$ ]] && command -v du >/dev/null 2>&1; 
         "--exclude=*-state.prev"
         "--exclude=*-state.stale"
       )
+    fi
+    if [[ "${AUTODL_SYNC_LORAS:-1}" != "1" ]]; then
+      DU_EXCLUDES+=("--exclude=*.safetensors")
     fi
     sync_bytes="$(du -sb "${DU_EXCLUDES[@]}" "$SRC" 2>/dev/null | awk '{print $1; exit}')"
     fs_bytes="$(du -sb "$AUTODL_FS_DIR" 2>/dev/null | awk '{print $1; exit}')"

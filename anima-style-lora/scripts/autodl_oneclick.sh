@@ -14,6 +14,10 @@
 # Common overrides:
 #   RANKS="32 64 128" (default: sequential rank sweep, alpha=rank, lr=2e-5) / RANKS=32 (single rank)
 #   EPOCHS=10 (default: full 0-10 run per rank with per-epoch sample archive) / EPOCHS=1 (optional smoke test)
+#   HF_UPLOAD_LORA=1 (default): upload every LoRA checkpoint to HF_LORA_REPO as soon as it is ready;
+#     token comes from runtime HF_TOKEN / HF_TOKEN_FILE / HF_HOME token storage (never in repo).
+#     LoRAs are excluded from the 20GB /root/autodl-fs mirror; set HF_UPLOAD_LORA=0 to disable.
+#   HF_LORA_REPO=Hana-ame/anima-tsukiyo-lora, HF_LORA_PRIVATE=1 (default)
 #   AUTO_SHUTDOWN=1 AUTO_SHUTDOWN_ON_ERROR=1
 #   AUTODL_USE_TURBO=1 (default) sources /etc/network_turbo before clone/update; 0 disables
 #   DATASET_7Z_PASSWORD=... or DATASET_7Z_PASSWORD_FILE=... (otherwise prompt securely)
@@ -203,9 +207,9 @@ if [[ "${AUTODL_SKIP_TRAIN:-0}" == "1" ]]; then
   exit 0
 fi
 
-# 3) Training + per-epoch sample archive + output sync (+ optional auto shutdown), one entry point.
+# 3) Training + per-epoch sample archive + HuggingFace LoRA upload + output sync (+ optional auto shutdown), one entry point.
 # Default full run: rank sweep 32 -> 64 -> 128, each rank epoch 00 baseline + epochs 01-10, archived before continuing.
 EPOCHS="${EPOCHS:-10}"
 export EPOCHS
-echo "[oneclick] starting training wrapper with RANKS=${RANKS:-32 64 128} EPOCHS=$EPOCHS ..."
+echo "[oneclick] starting training wrapper with RANKS=${RANKS:-32 64 128} EPOCHS=$EPOCHS hf_upload=${HF_UPLOAD_LORA:-1} ..."
 exec bash "$PROJECT_DIR/scripts/autodl_run_epoch_comparison.sh"

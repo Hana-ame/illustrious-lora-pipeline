@@ -460,6 +460,49 @@ for line in Path(prompts).read_text(encoding="utf-8").splitlines():
             ],
         )
 
+    def test_hf_upload_called_for_each_epoch_and_final_checkpoint(self):
+        call_log = self.proj / "hf_upload_calls.txt"
+        stub = self.proj / "scripts" / "upload_lora_to_hf.sh"
+        stub.write_text(
+            '#!/usr/bin/env bash\n'
+            'set -euo pipefail\n'
+            'ROOT="$(cd "$(dirname "$0")/.." && pwd)"\n'
+            'printf "%s\\n" "$*" >> "$ROOT/hf_upload_calls.txt"\n',
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        r = self.run_orchestrator(EPOCHS="2", HF_UPLOAD_LORA="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        lines = call_log.read_text(encoding="utf-8").splitlines()
+        lora_dir = self.proj / "outputs" / "lora"
+        self.assertEqual(
+            lines,
+            [
+                "--check",
+                str(lora_dir / "mock_lora-000001.safetensors"),
+                str(lora_dir / "mock_lora-000002.safetensors"),
+                str(lora_dir / "mock_lora.safetensors"),
+            ],
+        )
+
+        # A failed upload must stop before samples are generated for that epoch (local checkpoint kept).
+        stub.write_text(
+            '#!/usr/bin/env bash\n'
+            'set -euo pipefail\n'
+            '[[ "$1" == "--check" ]] && exit 0\n'
+            'echo "simulated upload failure: $1" >&2\n'
+            'exit 4\n',
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        (self.proj / "outputs" / "samples").rename(self.proj / "outputs" / "samples_ok")
+        (self.proj / "outputs" / "lora").rename(self.proj / "outputs" / "lora_ok")
+        r = self.run_orchestrator(EPOCHS="1", HF_UPLOAD_LORA="1")
+        self.assertEqual(r.returncode, 13, r.stdout + r.stderr)
+        self.assertTrue((self.proj / "outputs" / "lora" / "mock_lora-000001.safetensors").is_file())
+        self.assertFalse((self.proj / "outputs" / "samples" / "epoch_01").exists())
+        self.assertIn("HuggingFace upload failed", (self.proj / "outputs" / "samples" / "pipeline.log").read_text())
+
 
 class RankSweepTests(unittest.TestCase):
     """run_rank_sweep.sh: default 32/64/128 ranks, alpha=rank, lr=2e-5, isolated dirs."""
@@ -564,12 +607,106 @@ class SyncTests(unittest.TestCase):
         self.assertTrue((dest / "samples" / "epoch_01" / "img.png").is_file())
         self.assertFalse((dest / "lora" / "tsukiyo_style_anima_v1_r32-state").exists())
 
+    def test_mirror_excludes_lora_when_hf_upload_enabled(self):
+        r = self.run_sync(AUTODL_SYNC_LORAS="0")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        dest = self.fs / "tsukiyo_outputs" / "rank_sweep" / "rank_32"
+        self.assertFalse((dest / "lora" / "tsukiyo_style_anima_v1_r32-000001.safetensors").exists())
+        self.assertTrue((dest / "samples" / "epoch_01" / "img.png").is_file())
+        self.assertTrue((self.proj / "outputs" / "rank_sweep" / "rank_32" / "lora" / "tsukiyo_style_anima_v1_r32-000001.safetensors").is_file())
+        self.assertIn("LoRA *.safetensors excluded", r.stdout)
+
     def test_budget_guard_aborts_before_copy(self):
         r = self.run_sync(AUTODL_FS_BUDGET_GB="0.0000001")  # 100 bytes budget
         self.assertEqual(r.returncode, 12, r.stdout + r.stderr)
         self.assertIn("quota check", r.stdout)
         dest = self.fs / "tsukiyo_outputs" / "rank_sweep" / "rank_32" / "lora"
         self.assertFalse((dest / "tsukiyo_style_anima_v1_r32-000001.safetensors").exists())
+
+
+class HfUploadTests(unittest.TestCase):
+    """upload_lora_to_hf.py: token resolution, remote path inference, verify + idempotent skip."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="hf_upload_"))
+        self.fake_pkg = self.tmp / "fake_pkg"
+        self.fake_pkg.mkdir()
+        (self.fake_pkg / "huggingface_hub.py").write_text(
+            "import json, os\n"
+            "class _File:\n"
+            "    def __init__(self, path, size): self.path, self.size = path, size\n"
+            "class HfApi:\n"
+            "    def __init__(self, token=None): self.token = token\n"
+            "    def _log(self, op, **kw):\n"
+            "        with open(os.environ['FAKE_HF_LOG'], 'a', encoding='utf-8') as f:\n"
+            "            f.write(json.dumps({'op': op, 'token_present': bool(self.token), **kw}) + '\\n')\n"
+            "    def create_repo(self, repo_id, repo_type=None, private=None, exist_ok=False):\n"
+            "        self._log('create_repo', repo_id=repo_id, repo_type=repo_type, private=private)\n"
+            "    def get_paths_info(self, repo_id, paths, repo_type=None):\n"
+            "        p = os.environ.get('FAKE_HF_STATE')\n"
+            "        if not p or not os.path.exists(p): return []\n"
+            "        state = json.load(open(p, encoding='utf-8'))\n"
+            "        return [_File(x, state[x]) for x in paths if x in state]\n"
+            "    def upload_file(self, path_or_fileobj, path_in_repo, repo_id, repo_type=None, commit_message=None):\n"
+            "        size = os.path.getsize(path_or_fileobj)\n"
+            "        self._log('upload_file', repo_id=repo_id, path_in_repo=path_in_repo, size=size)\n"
+            "        p = os.environ['FAKE_HF_STATE']\n"
+            "        state = json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}\n"
+            "        state[path_in_repo] = size\n"
+            "        json.dump(state, open(p, 'w', encoding='utf-8'))\n",
+            encoding="utf-8",
+        )
+        self.lora = self.tmp / "outputs" / "rank_sweep" / "rank_128" / "lora" / "tsukiyo_style_anima_v1_r128-000001.safetensors"
+        self.lora.parent.mkdir(parents=True)
+        self.lora.write_bytes(b"l" * 256)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_upload(self, *args, extra_env=None):
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(self.fake_pkg)
+        env["FAKE_HF_LOG"] = str(self.tmp / "calls.jsonl")
+        env["FAKE_HF_STATE"] = str(self.tmp / "state.json")
+        fake_home = self.tmp / "home"
+        fake_home.mkdir(exist_ok=True)
+        env["HOME"] = str(fake_home)
+        for key in ("HF_HOME", "HF_TOKEN", "HUGGINGFACE_HUB_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_TOKEN_FILE"):
+            env.pop(key, None)
+        env.update(extra_env or {})
+        return subprocess.run(
+            [PY, str(SCRIPTS / "upload_lora_to_hf.py"), "--repo", "Hana-ame/anima-tsukiyo-lora",
+             "--repo-type", "model", "--private", "1", *map(str, args)],
+            capture_output=True, text=True, env=env, timeout=30,
+        )
+
+    def test_upload_path_token_never_printed_and_idempotent_skip(self):
+        token = "hf_TEST_SECRET_DO_NOT_PRINT"
+        res = self.run_upload(self.lora, extra_env={"HF_TOKEN": token})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn(token, res.stdout + res.stderr)
+        ops = [json.loads(line) for line in (self.tmp / "calls.jsonl").read_text().splitlines()]
+        self.assertEqual(ops[0]["op"], "create_repo")
+        self.assertEqual(ops[1]["op"], "upload_file")
+        self.assertEqual(ops[1]["path_in_repo"], "rank_128/tsukiyo_style_anima_v1_r128-000001.safetensors")
+        self.assertEqual(ops[1]["size"], 256)
+        self.assertTrue(ops[0]["token_present"])
+
+        # Second run via HF_TOKEN_FILE: remote size matches, so upload_file is skipped.
+        (self.tmp / "calls.jsonl").unlink()
+        token_file = self.tmp / "hf_token"
+        token_file.write_text(token + "\n", encoding="utf-8")
+        res = self.run_upload(self.lora, extra_env={"HF_TOKEN_FILE": str(token_file)})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("already uploaded", res.stdout)
+        ops = [json.loads(line) for line in (self.tmp / "calls.jsonl").read_text().splitlines()]
+        self.assertEqual([o["op"] for o in ops], ["create_repo"])
+        self.assertNotIn(token, res.stdout + res.stderr)
+
+    def test_check_requires_token(self):
+        res = self.run_upload("--check")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("no HuggingFace token found", res.stderr)
 
 
 class WrapperSignalTests(unittest.TestCase):
