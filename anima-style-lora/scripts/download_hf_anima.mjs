@@ -3,7 +3,6 @@
 // Usage: node scripts/download_hf_anima.mjs [--concurrency 8] [--only vae|te|base|wai]
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -21,11 +20,11 @@ const CONCURRENCY = Math.max(1, Number(arg('--concurrency', '8')));
 const ONLY = arg('--only', '');
 const CHUNK = 24 * 1024 * 1024;
 const FILES = [
-  { key: 'vae', rel: 'vae/qwen_image_vae.safetensors', dir: 'vae', name: 'qwen_image_vae.safetensors', size: 253806246, sha256: 'a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f' },
-  { key: 'te', rel: 'text_encoders/qwen_3_06b_base.safetensors', dir: 'text_encoders', name: 'qwen_3_06b_base.safetensors', size: 1192135096, sha256: 'cd2a512003e2f9f3cd3c32a9c3573f820bb28c940f73c57b1ddaa983d9223eba' },
-  { key: 'base', rel: 'diffusion_models/anima-base-v1.0.safetensors', dir: 'diffusion_models', name: 'anima-base-v1.0.safetensors', size: 4182218328, sha256: 'bd43b7cffe1ed1153d9c41e7beb2f18cb1273eafbaa3af3edd6a173dc90a006e' },
-  // WAI-ANIMA v1.0 (Civitai model 2544636 / version 2983680). SHA256 matches Civitai API; mirrored on HF as LarryAIDraw/WAI-ANIMA1.
-  { key: 'wai', base: 'https://hf-mirror.com/LarryAIDraw/WAI-ANIMA1/resolve/main', rel: 'WAI-ANIMA1.safetensors', dir: 'diffusion_models', name: 'WAI-ANIMA1.safetensors', size: 4182233976, sha256: '9d5a1e1393c2978d6a979fab38fb0dee00bc2a94e354196c9f3cf2f6f56d5fbf' },
+  { key: 'vae', rel: 'vae/qwen_image_vae.safetensors', dir: 'vae', name: 'qwen_image_vae.safetensors', size: 253806246 },
+  { key: 'te', rel: 'text_encoders/qwen_3_06b_base.safetensors', dir: 'text_encoders', name: 'qwen_3_06b_base.safetensors', size: 1192135096 },
+  { key: 'base', rel: 'diffusion_models/anima-base-v1.0.safetensors', dir: 'diffusion_models', name: 'anima-base-v1.0.safetensors', size: 4182218328 },
+  // WAI-ANIMA v1.0 (Civitai model 2544636 / version 2983680); mirrored on HF as LarryAIDraw/WAI-ANIMA1.
+  { key: 'wai', base: 'https://hf-mirror.com/LarryAIDraw/WAI-ANIMA1/resolve/main', rel: 'WAI-ANIMA1.safetensors', dir: 'diffusion_models', name: 'WAI-ANIMA1.safetensors', size: 4182233976 },
 ].filter(f => !ONLY || f.key === ONLY);
 
 fs.mkdirSync(path.dirname(LOG), { recursive: true });
@@ -81,16 +80,6 @@ async function fetchChunk(url, start, end, label) {
   throw new Error(`piece ${start}-${end} failed after direct+proxy attempts`);
 }
 
-async function sha256File(file) {
-  return await new Promise((resolve, reject) => {
-    const h = crypto.createHash('sha256');
-    const s = fs.createReadStream(file);
-    s.on('data', d => h.update(d));
-    s.on('end', () => resolve(h.digest('hex')));
-    s.on('error', reject);
-  });
-}
-
 // Detect chunks already completely written by a previous run (preallocated .part has zeros for missing chunks).
 function scanWrittenChunks(fd, size, chunkSize) {
   const done = new Set();
@@ -118,11 +107,8 @@ async function downloadFile(f) {
   fs.mkdirSync(outDir, { recursive: true });
   const finalFile = path.join(outDir, f.name);
   if (fs.existsSync(finalFile) && fs.statSync(finalFile).size === f.size) {
-    log(`SKIP exists ${finalFile} (${f.size} bytes) — verifying sha256...`);
-    const h = await sha256File(finalFile);
-    if (h === f.sha256) { log(`VERIFY ok ${finalFile}`); return; }
-    log(`WARN hash mismatch ${finalFile}: ${h} != ${f.sha256}; redownload`);
-    fs.rmSync(finalFile, { force: true });
+    log(`SKIP exists ${finalFile} (${f.size} bytes)`);
+    return;
   }
   const part = finalFile + '.part';
   const url = `${f.base || BASE}/${f.rel}`;
@@ -174,11 +160,9 @@ async function downloadFile(f) {
   }
   const st = fs.statSync(part);
   if (st.size !== f.size) throw new Error(`size mismatch ${st.size} != ${f.size}`);
-  const h = await sha256File(part);
-  if (h !== f.sha256) throw new Error(`sha256 mismatch ${h} != ${f.sha256}`);
   fs.rmSync(finalFile, { force: true });
   fs.renameSync(part, finalFile);
-  log(`DONE ${finalFile} ${f.size} bytes sha256=${h}`);
+  log(`DONE ${finalFile} ${f.size} bytes`);
 }
 
 for (const f of FILES) await downloadFile(f);

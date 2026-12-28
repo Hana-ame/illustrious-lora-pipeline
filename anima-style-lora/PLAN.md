@@ -35,7 +35,7 @@
 
 - 使用 gz 或 7z 加密；加密数据集 tsukiyo_dataset_encrypted.7z（约 1.28GB）已上传到 AutoDL 文件存储根目录。
 - 尝试 LUKS + Loop 设备：已做 128MB LUKS2 镜像（27 张）。
-- 远端只保留数据/模型/备份：核心三模型 + `tsukiyo_dataset_encrypted.7z` + `SHA256SUMS.txt`；**文件存储不放任何代码包**（旧代码包已全部删除），代码直接 GitHub clone。
+- 远端只保留数据/模型/备份：核心三模型 + `tsukiyo_dataset_encrypted.7z`；**文件存储不放任何代码包**（旧代码包已全部删除），代码直接 GitHub clone。
 
 # 3. 环境准备
 
@@ -47,7 +47,7 @@
 
 # 4. 上机
 
-- [ ] 确认文件存储有核心三模型 + `tsukiyo_dataset_encrypted.7z` + `SHA256SUMS.txt`，无任何代码包，总占用 <20GB。
+- [ ] 确认文件存储有核心三模型 + `tsukiyo_dataset_encrypted.7z`，无任何代码包，总占用 <20GB。
 - [ ] 创建并开机 vGPU-32GB / 3090 24GB（余额目前 ¥0.00，尚未开机，不会产生费用）。
 - [ ] 在实例内（JupyterLab 终端或 screen/tmux）先按官方文档开启学术加速，再 clone 代码到本地盘并只跑一个脚本：
   ```bash

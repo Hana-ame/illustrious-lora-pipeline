@@ -17,13 +17,13 @@
 | 字幕 | `data/01_dataset/tsukiyo_*.txt` | WD14 EVA02-Large v3 自动打标（general 标签，阈值 0.35，最多 40 个，去角色/分级标签），首词固定 `tsukiyo_style` |
 | 数据集配置 | `data/training/dataset.toml` | resolution 1024×1024（整数），bucket 512–1536 step 64，batch 1，`num_repeats=1`，`shuffle_caption=false`；`caption_dropout_rate` 已移除（与 `--cache_text_encoder_outputs` 冲突） |
 | 统计/报告 | `data/01_dataset/_dataset_stats.json`、`_tag_report.csv`、`_tag_freq.txt` | 分辨率、方向、重复、打标结果 |
-| 官方 Anima 训练三件套 | `models/diffusion_models/anima-base-v1.0.safetensors`<br>`models/text_encoders/qwen_3_06b_base.safetensors`<br>`models/vae/qwen_image_vae.safetensors` | SHA256 已校验，与 HF `circlestone-labs/Anima` 一致 |
-| WAI-ANIMA v1.0（出图/测试用） | `models/diffusion_models/WAI-ANIMA1.safetensors` | 与 Civitai 2544636 / version 2983680 的 `WAI-ANIMA1.safetensors` SHA256 一致 |
+| 官方 Anima 训练三件套 | `models/diffusion_models/anima-base-v1.0.safetensors`<br>`models/text_encoders/qwen_3_06b_base.safetensors`<br>`models/vae/qwen_image_vae.safetensors` | 与 HF `circlestone-labs/Anima` 一致 |
+| WAI-ANIMA v1.0（出图/测试用） | `models/diffusion_models/WAI-ANIMA1.safetensors` | 与 Civitai 2544636 / version 2983680 的 `WAI-ANIMA1.safetensors` 一致 |
 | WD14 打标模型 | `models/wd14/model.onnx`、`selected_tags.csv` | 仅重新打标时需要；训练不需要 |
 | 训练入口 | `scripts/train_anima_lora.sh` + `configs/train.env` | 官方 `kohya-ss/sd-scripts` 的 `anima_train_network.py`（不是 SDXL 的脚本） |
 | 云机一键启动 | `scripts/autodl_oneclick.sh`、`scripts/cloud_bootstrap.sh`、`scripts/setup_sd_scripts.sh` | 一个脚本：解密数据集到本地盘 → PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts 与依赖 → 优先从文件存储复制核心模型并校验（缺则 hf-mirror 下载）→ 全量预检失败即停 → 默认按 `RANKS="32 64 128"` 顺序跑 rank sweep（每 rank `EPOCHS=10` 完整 0–10，逐轮生成样本/拼图并同步留档；每个 LoRA checkpoint 生成即上传 HuggingFace；`RANKS=32 EPOCHS=1` 可快速冒烟）；默认跳过 WAI |
 | AutoDL 适配 | `scripts/autodl_*.sh`、`scripts/upload_lora_to_hf.*`、`docs/autodl_deployment.md` | 代码走 GitHub clone（文件存储不放代码包）、本地盘守卫、HF/TMP 缓存到数据盘、每 epoch 同步样本回文件存储（LoRA 上传 HF，自动对上传进程加载 AutoDL 学术加速代理，不写入 20GB 文件存储）、可选自动关机 |
-| 预检 | `scripts/verify_assets.py` | 校验 435 张图、字幕、模型大小/SHA256、dataset.toml |
+| 预检 | `scripts/verify_assets.py` | 校验 435 张图、字幕、模型大小、dataset.toml |
 
 ## 云端开训（AutoDL 适配）
 
@@ -36,7 +36,7 @@
 - 按量计费从开机到关机按秒计（最低 0.01 元），**GPU 空转也计费**；无卡模式 ¥0.1/小时（不是免费，且会释放 GPU）。3090 24GB 是官方“性价比首选”，参考约 ¥1.7/小时，以控制台实时价/会员价为准。
 - **合规红线**：AutoDL 服务协议 4.2.7 禁止散布淫秽、色情内容，4.3.1 禁止侵害知识产权，6.1/6.2 要求数据合法且有授权；5.3 规定违规可封号、终止服务，预缴费用可作违约金、数据可被清空。LUKS 只防静态泄露、不等于合规；**本 AutoDL 流程只跑有权使用且平台合规的数据，Pixiv 补充 LUKS 不进入 AutoDL 流程**（见文末）。
 
-镜像选带 **PyTorch 2.5.1 + Python 3.12 + CUDA 12.4** 的 AutoDL 镜像；GPU 选 **vGPU-32GB / 3090 24GB ×1**（备选 4090 24GB；A4000 16GB 是底线、可能 OOM）。**文件存储不放任何代码包**：代码直接 GitHub clone；文件存储只留核心三模型、加密数据集 `tsukiyo_dataset_encrypted.7z`、`SHA256SUMS.txt` 和训练后的 outputs 备份。实例内（JupyterLab 终端或 `screen`/`tmux`）clone 后只跑一个脚本：
+镜像选带 **PyTorch 2.5.1 + Python 3.12 + CUDA 12.4** 的 AutoDL 镜像；GPU 选 **vGPU-32GB / 3090 24GB ×1**（备选 4090 24GB；A4000 16GB 是底线、可能 OOM）。**文件存储不放任何代码包**：代码直接 GitHub clone；文件存储只留核心三模型、加密数据集 `tsukiyo_dataset_encrypted.7z` 和训练后的 outputs 备份。实例内（JupyterLab 终端或 `screen`/`tmux`）clone 后只跑一个脚本：
 
 ```bash
 # 1) 按 AutoDL 官方文档先开启学术加速（GitHub clone 前）
@@ -54,7 +54,7 @@ RANKS="32 64 128" EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/an
 - `scripts/autodl_oneclick.sh` 会自动从 `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` 解密解压到本地盘（已存在则跳过；缺 `7z` 自动安装 p7zip-full；密码交互式隐藏输入，也支持 `DATASET_7Z_PASSWORD_FILE` / `DATASET_7Z_PASSWORD`），随后调 `cloud_bootstrap.sh` 并进入 `autodl_run_epoch_comparison.sh`；默认 `RANKS="32 64 128"`、`EPOCHS=10`（每 rank 完整 0–10 逐轮留图归档），默认 `HF_UPLOAD_LORA=1` 把每个 LoRA 立即上传 HuggingFace（默认私有仓库 `Hana-ame/anima-tsukiyo-lora`，可用 `HF_LORA_REPO` 改；token 从运行环境读取，不写入仓库），LoRA 不再镜像到文件存储；可透传 `RANKS` / `EPOCHS` / `AUTO_SHUTDOWN` 等变量；`RANKS=32 EPOCHS=1` 可先冒烟，`RANKS=32` 只跑 32。
 - `scripts/run_rank_sweep.sh` 按 `RANKS` 顺序执行 `run_epoch_comparison.sh`：每个 rank 使用 `alpha=rank`、`lr=LEARNING_RATE`，输出与样本完全隔离在 `outputs/rank_sweep/rank_<n>/{lora,samples}/`（重跑同一命令按 rank/epoch 断点续跑；`RANKS="64 128"` 可跳过已完成的 32）。
 - `scripts/autodl_run_epoch_comparison.sh` 会拒绝在 `/root/autodl-fs` 或 30GB 系统盘运行，自动把 `HF_HOME`/`TMPDIR` 指到 `/root/autodl-tmp/cache`，检查本地盘余量；默认 `HF_UPLOAD_LORA=1`，启动前先执行 `upload_lora_to_hf.sh --check` 验证 token 与仓库；每个 epoch 的编号 checkpoint 与最后 epoch 的无编号 checkpoint 在生成后立即上传（远端 size 校验通过才继续；失败 exit 13 保留本地副本可重试），随后才生成该轮样本；`AUTODL_SYNC_LORAS=0` 默认开启，`/root/autodl-fs/tsukiyo_outputs/` 只同步样本/拼图/报告，`*.safetensors` 与 `*-state*` 都不写入 20GB 文件存储；同步前仍做配额预估，整个文件存储超过 `AUTODL_FS_BUDGET_GB=19`GB 拒绝复制；`AUTODL_SYNC_STATES=1` 可打开 state 同步，`HF_UPLOAD_LORA=0` 可关闭 HF 上传并回退为把 LoRA 同步到文件存储（注意 20GB 配额）；失败时即使没开自动关机也会尝试把已有输出同步回去。
-- `scripts/cloud_bootstrap.sh` 先跑 `verify_assets.py --dataset-only` 再准备模型：优先从 `/root/autodl-fs` 复制同名核心模型到本地盘并校验大小/SHA256（符合官方“文件存储存重要数据、训练前拷到本地盘”的建议），文件存储缺失/损坏时才从 `hf-mirror.com` 下载；默认只下三件套（约 5.6GB），WAI-ANIMA1 需 `INCLUDE_WAI=1`；末尾全量 `verify_assets.py` 失败直接退出，不带着错误配置开卡训练。
+- `scripts/cloud_bootstrap.sh` 先跑 `verify_assets.py --dataset-only` 再准备模型：优先从 `/root/autodl-fs` 复制同名核心模型到本地盘并校验大小（符合官方“文件存储存重要数据、训练前拷到本地盘”的建议），文件存储缺失/损坏时才从 `hf-mirror.com` 下载；默认只下三件套（约 5.6GB），WAI-ANIMA1 需 `INCLUDE_WAI=1`；末尾全量 `verify_assets.py` 失败直接退出，不带着错误配置开卡训练。
 - 产出：每个 rank 独立目录 `outputs/rank_sweep/rank_<n>/lora/tsukiyo_style_anima_v1_r<n>-000001.safetensors` … `-000010.safetensors`（逐 epoch 快照，bf16 保存约 92/184/368MB per file for 32/64/128）以及无编号最终模型 `<output_name>.safetensors`；这些 LoRA 逐个上传到 `HF_LORA_REPO`（默认 `Hana-ame/anima-tsukiyo-lora`，私有）的 `rank_<n>/<filename>`，默认不镜像到 `/root/autodl-fs`，只在本地 50GB 盘保留一份用于续跑/重采样；评测图/拼图/488 格 `cartesian_report.json` 在 `outputs/rank_sweep/rank_<n>/samples/` 并同步到文件存储；中断复原见下文。核心逐 epoch 脚本仍是 `scripts/run_epoch_comparison.sh`，但 AutoDL 上建议始终走 `autodl_oneclick.sh` / `autodl_run_epoch_comparison.sh`。
 
 **时间/成本估算**：不要沿用旧固定估算。默认 3 个 rank ×（435 张 × 10 epoch = 4350 step）+ 3×488 张评测图（每 rank 8 基线 + 10×48；出图可能占大头），总训练步数和费用约为单 rank 的 3 倍；如先 `RANKS=32 EPOCHS=1` 冒烟，记录真实 `s/it` 与单张出图耗时，再按 3090 实时时价（参考 ¥1.7/h）估算。无卡模式 ¥0.1/h，不能用于 GPU 训练。先只跑 rank 32 用 `RANKS=32`，结果不够再 `RANKS="64 128"` 续跑。
@@ -83,7 +83,7 @@ RANKS="32 64 128" EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/an
 - 出图验证：ComfyUI 用 Anima 工作流加载 `anima-base-v1.0.safetensors`（或 `WAI-ANIMA1.safetensors`）+ Qwen3 TE + Qwen-Image VAE，挂 `outputs/rank_sweep/rank_32/lora/tsukiyo_style_anima_v1_r32.safetensors`（或对应 rank/epoch checkpoint；也可从 HuggingFace 私有仓库 `Hana-ame/anima-tsukiyo-lora` 的 `rank_<n>/<filename>` 下载），提示词以 `tsukiyo_style, 1girl, solo, ...` 开头；若用 WAI-ANIMA 出图，验证风格泛化更直观。
 - 数据来源为 e-hentai 画师画集，仅用于个人本地/自控环境/合规租卡训练，勿再分发原图或模型；在 AutoDL 上仅运行你有权使用且平台条款允许的数据（详见 AutoDL 合规说明）。
 - `data/00_raw_original/` 原图保留不动；`data/01_dataset/` 是训练用规范化副本（去重/跳过损坏/过小图，详见 `_dataset_stats.json`）。
-- 本机（Windows）仅完成数据/模型准备，未在本地跑训练；本地验证脚本：`python scripts/verify_assets.py --skip-hash`。
+- 本机（Windows）仅完成数据/模型准备，未在本地跑训练；本地验证脚本：`python scripts/verify_assets.py`。
 
 ## Epoch 0–10 对比实验流程（全笛卡尔积）
 
@@ -162,8 +162,8 @@ bash scripts/generate_anima_samples.sh outputs/samples/epoch_01/weights/w_1.00 o
 
 Pixiv 用户 8968（月夜）公开作品原图作为补充数据，不混入现有 435 张 `data/00_raw_original/`，单独封装在：
 
-- `upload_staging/tsukiyo_pixiv_supplement_luks.img`：128MB LUKS2 + ext4 镜像，含 27 张原图（72,890,198 bytes）+ 27 个 WD14 caption `.txt`（同 stem，格式 `tsukiyo_style, tag, ...`）+ `_tag_report.csv` / `_tag_freq.txt` + `manifest.json` + `README.txt`；密码与 `data/.state/encrypted_archive_password.txt` 相同；SHA256 `68c7a6825b1e558df7d92ba7d369ea9caf9fa4b41744fd901d086b504782e5b8`；已上传到 AutoDL 文件存储根目录（134,217,728 bytes）。
-- `data/.state/pixiv_8968_manifest.json`：元数据/下载清单（标题、Pixiv 原始日文标签、原图 URL、镜像 URL、尺寸、SHA256、每页 caption 文件名与 WD14 标签）。
+- `upload_staging/tsukiyo_pixiv_supplement_luks.img`：128MB LUKS2 + ext4 镜像，含 27 张原图（72,890,198 bytes）+ 27 个 WD14 caption `.txt`（同 stem，格式 `tsukiyo_style, tag, ...`）+ `_tag_report.csv` / `_tag_freq.txt` + `manifest.json` + `README.txt`；密码与 `data/.state/encrypted_archive_password.txt` 相同；已上传到 AutoDL 文件存储根目录（134,217,728 bytes）。
+- `data/.state/pixiv_8968_manifest.json`：元数据/下载清单（标题、Pixiv 原始日文标签、原图 URL、镜像 URL、尺寸、每页 caption 文件名与 WD14 标签）。
 - Pixiv 补充图标注：`python scripts/tag_wd14.py --dir <挂载/导出目录> --prefix pixiv_ --trigger tsukiyo_style`（WD14 EVA02-Large v3 ONNX CPU，阈值 0.35，最多 40 个 general tag，丢弃 character/rating）；首次 26 张约 75s，2026-12-28 登录后新增 1 张约 3s；27 张 top tags 为 `1girlx25, blushx24, solox24, looking at viewerx24, long hairx22, very long hairx21`。原有 435 张数据集 caption 未改动。
 - 下载脚本：`scripts/download_pixiv_originals.mjs`（通过本机 Edge CDP 9413 的现有 Pixiv tab 取链接，走 `https://pximg.moonchan.xyz` + 原路径镜像下载；无代理直连）。
 - 封装脚本：`scripts/make_luks_vault.sh <src_dir> <vault_img> <size_mb> <password_file>`。
@@ -178,5 +178,5 @@ Pixiv 用户 8968（月夜）公开作品原图作为补充数据，不混入现
 
 - sd-scripts Anima 训练官方文档：`docs/anima_train_network.md`（原链接 `https://github.com/kohya-ss/sd-scripts/blob/main/docs/anima_train_network.md`）
 - Anima 模型：`https://huggingface.co/circlestone-labs/Anima`
-- WAI-ANIMA：`https://civitai.com/models/2544636`（version 2983680；HF 镜像 `LarryAIDraw/WAI-ANIMA1`，SHA256 与 Civitai API 一致）
+- WAI-ANIMA：`https://civitai.com/models/2544636`（version 2983680；HF 镜像 `LarryAIDraw/WAI-ANIMA1`）
 - 画集：`https://e-hentai.org/g/3079737/f615f34ce7/`

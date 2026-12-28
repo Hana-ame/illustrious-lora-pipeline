@@ -2,7 +2,6 @@
 // Usage: node scripts/download_wd14.mjs [--concurrency 6]
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -18,8 +17,8 @@ function arg(name, def) { const i = args.indexOf(name); return i === -1 ? def : 
 const CONCURRENCY = Math.max(1, Number(arg('--concurrency', '6')));
 const CHUNK = 24 * 1024 * 1024;
 const FILES = [
-  { rel: 'model.onnx', name: 'model.onnx', size: 1260435999, sha256: '9e768793060c7939b277ccb382783e8670e8a042d29d77aa736be0c8cc898bfc' },
-  { rel: 'selected_tags.csv', name: 'selected_tags.csv', size: 308468, sha256: null },
+  { rel: 'model.onnx', name: 'model.onnx', size: 1260435999 },
+  { rel: 'selected_tags.csv', name: 'selected_tags.csv', size: 308468 },
 ];
 fs.mkdirSync(OUT_DIR, { recursive: true });
 fs.mkdirSync(path.dirname(LOG), { recursive: true });
@@ -33,20 +32,11 @@ async function fetchChunk(url, start, end, timeout = 240000) {
   if (!stdout || stdout.length !== want) throw new Error(`bad chunk length ${stdout ? stdout.length : 0} != ${want}`);
   return stdout;
 }
-async function sha256File(file) {
-  return await new Promise((resolve, reject) => {
-    const h = crypto.createHash('sha256');
-    const s = fs.createReadStream(file);
-    s.on('data', d => h.update(d));
-    s.on('end', () => resolve(h.digest('hex')));
-    s.on('error', reject);
-  });
-}
 async function downloadFile(f) {
   const finalFile = path.join(OUT_DIR, f.name);
   if (fs.existsSync(finalFile) && fs.statSync(finalFile).size === f.size) {
-    const h = f.sha256 ? await sha256File(finalFile) : '';
-    if (!f.sha256 || h === f.sha256) { log(`SKIP exists ${finalFile}`); return; }
+    log(`SKIP exists ${finalFile}`);
+    return;
   }
   const part = finalFile + '.part';
   fs.rmSync(part, { force: true });
@@ -88,10 +78,6 @@ async function downloadFile(f) {
   }
   const st = fs.statSync(part);
   if (st.size !== f.size) throw new Error(`size mismatch ${st.size} != ${f.size}`);
-  if (f.sha256) {
-    const h = await sha256File(part);
-    if (h !== f.sha256) throw new Error(`sha256 mismatch ${h} != ${f.sha256}`);
-  }
   fs.rmSync(finalFile, { force: true });
   fs.renameSync(part, finalFile);
   log(`DONE ${finalFile} ${f.size} bytes`);

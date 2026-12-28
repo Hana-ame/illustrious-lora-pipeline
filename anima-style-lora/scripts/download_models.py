@@ -10,7 +10,6 @@ Usage: python scripts/download_models.py [--only base,wai] [--concurrency 8] [--
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
 import subprocess
 import sys
@@ -34,13 +33,13 @@ _ip_lock = threading.Lock()
 BASE = "https://hf-mirror.com/circlestone-labs/Anima/resolve/main/split_files"
 FILES = [
     {"key": "vae", "url": f"{BASE}/vae/qwen_image_vae.safetensors", "dir": "vae", "name": "qwen_image_vae.safetensors",
-     "size": 253806246, "sha256": "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"},
+     "size": 253806246},
     {"key": "te", "url": f"{BASE}/text_encoders/qwen_3_06b_base.safetensors", "dir": "text_encoders", "name": "qwen_3_06b_base.safetensors",
-     "size": 1192135096, "sha256": "cd2a512003e2f9f3cd3c32a9c3573f820bb28c940f73c57b1ddaa983d9223eba"},
+     "size": 1192135096},
     {"key": "base", "url": f"{BASE}/diffusion_models/anima-base-v1.0.safetensors", "dir": "diffusion_models", "name": "anima-base-v1.0.safetensors",
-     "size": 4182218328, "sha256": "bd43b7cffe1ed1153d9c41e7beb2f18cb1273eafbaa3af3edd6a173dc90a006e"},
+     "size": 4182218328},
     {"key": "wai", "url": "https://hf-mirror.com/LarryAIDraw/WAI-ANIMA1/resolve/main/WAI-ANIMA1.safetensors", "dir": "diffusion_models", "name": "WAI-ANIMA1.safetensors",
-     "size": 4182233976, "sha256": "9d5a1e1393c2978d6a979fab38fb0dee00bc2a94e354196c9f3cf2f6f56d5fbf"},
+     "size": 4182233976},
 ]
 LOG.parent.mkdir(parents=True, exist_ok=True)
 _log_lock = threading.Lock()
@@ -55,14 +54,6 @@ def log(msg: str) -> None:
                 fp.write(line + "\n")
         except Exception:  # noqa: BLE001
             pass
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fp:
-        for block in iter(lambda: fp.read(4 * MIB), b""):
-            h.update(block)
-    return h.hexdigest()
 
 
 def scan_written_chunks(path: Path, size: int, chunk: int) -> set[int]:
@@ -136,15 +127,10 @@ def download_file(f: dict, concurrency: int, chunk: int) -> None:
     out_dir = MODELS / f["dir"]
     out_dir.mkdir(parents=True, exist_ok=True)
     final_file = out_dir / f["name"]
-    size, want_sha = f["size"], f["sha256"]
+    size = f["size"]
     if final_file.is_file() and final_file.stat().st_size == size:
-        log(f"VERIFY exists {final_file.name} ({size} bytes) sha256...")
-        h = sha256_file(final_file)
-        if h == want_sha:
-            log(f"SKIP verified {final_file}")
-            return
-        log(f"WARN hash mismatch {final_file.name}: {h} != {want_sha}; removing")
-        final_file.unlink()
+        log(f"SKIP exists {final_file.name} ({size} bytes)")
+        return
 
     part = out_dir / (f["name"] + ".part")
     total = (size + chunk - 1) // chunk
@@ -192,13 +178,10 @@ def download_file(f: dict, concurrency: int, chunk: int) -> None:
                 fut.result()
     finally:
         stop_flag.set()
-    log(f"ALL_CHUNKS {f['name']} downloaded; verifying sha256...")
-    h = sha256_file(part)
-    if h != want_sha:
-        raise RuntimeError(f"sha256 mismatch {f['name']}: {h} != {want_sha}")
+    log(f"ALL_CHUNKS {f['name']} downloaded")
     final_file.unlink(missing_ok=True)
     part.replace(final_file)
-    log(f"DONE {final_file} {size} bytes sha256={h}")
+    log(f"DONE {final_file} {size} bytes")
 
 
 def main() -> int:

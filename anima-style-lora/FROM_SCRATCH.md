@@ -93,9 +93,9 @@
 ### 2.4 数据集配置与预检
 
 - [ ] 检查 `data/training/dataset.toml`：`image_dir` 指向 `data/01_dataset`，1024×1024（整数）、bucket、batch 1、`shuffle_caption=false`、无 `caption_dropout_rate`（与缓存 TE 输出冲突）。
-- [ ] 本地快速预检（不校验大模型 hash）：
+- [ ] 本地快速预检：
   ```bash
-  python scripts/verify_assets.py --skip-hash
+  python scripts/verify_assets.py
   ```
 
 <a id="s2-5"></a>
@@ -137,7 +137,7 @@
   ```bash
   python scripts/download_models.py
   ```
-- [ ] 本地/云端全量校验模型 SHA256：
+- [ ] 本地/云端全量校验模型文件：
   ```bash
   python scripts/verify_assets.py
   ```
@@ -149,14 +149,14 @@
   ```
   按 AutoDL 官方《学术资源加速》文档，GitHub 操作前先 `source /etc/network_turbo`（`autodl_oneclick.sh` 在 clone/update 前、`setup_sd_scripts.sh` 在拉取 sd-scripts 前也会自动加载，并在 GitHub 操作后 unset 代理）。也可在 `cd /root/autodl-tmp/tsukiyo_run/anima-style-lora` 后单独跑 `bash scripts/cloud_bootstrap.sh`：
   - 脚本先检查本地盘位置与剩余空间（默认要求 ≥12GB）、PyTorch≥2.5/CUDA、`verify_assets.py --dataset-only`；任一项失败在准备模型前退出。
-  - 默认把 `HF_HOME`/`TMPDIR` 指到 `/root/autodl-tmp/cache`，装固定 `SD_SCRIPTS_COMMIT=88ff6b5391e89822d0463df8769591273d0d28b1` 的 sd-scripts；**优先从 `/root/autodl-fs` 复制核心三模型到本地盘并校验大小+SHA256，文件存储没有/损坏才从 `hf-mirror.com` 下载**（约 5.6GB；WAI-ANIMA1 需 `INCLUDE_WAI=1`），末尾全量 `verify_assets.py` 不通过即停。
+  - 默认把 `HF_HOME`/`TMPDIR` 指到 `/root/autodl-tmp/cache`，装固定 `SD_SCRIPTS_COMMIT=88ff6b5391e89822d0463df8769591273d0d28b1` 的 sd-scripts；**优先从 `/root/autodl-fs` 复制核心三模型到本地盘并校验大小，文件存储没有/损坏才从 `hf-mirror.com` 下载**（约 5.6GB；WAI-ANIMA1 需 `INCLUDE_WAI=1`），末尾全量 `verify_assets.py` 不通过即停。
   - 确认项：PyTorch≥2.5 + CUDA 12 可用、`vendor/sd-scripts/anima_train_network.py` 存在、`nvidia-smi` 显存≥16GB（推荐 24GB）、bf16 可用。
 
 <a id="s4"></a>
 
 ## 4. 云端上传与开机（AutoDL 适配）
 
-- [ ] 确认 AutoDL 文件存储（`/root/autodl-fs`）已有：`anima-base-v1.0.safetensors`、`qwen_3_06b_base.safetensors`、`qwen_image_vae.safetensors`、`tsukiyo_dataset_encrypted.7z`、`SHA256SUMS.txt`；**不放任何代码包/临时包**（旧 `anima_*.tar.gz` 已删除），**文件存储总占用必须 <20GB**，不要用 probe 文件试上传协议；不要把明文数据集/LUKS 密码上传。
+- [ ] 确认 AutoDL 文件存储（`/root/autodl-fs`）已有：`anima-base-v1.0.safetensors`、`qwen_3_06b_base.safetensors`、`qwen_image_vae.safetensors`、`tsukiyo_dataset_encrypted.7z`；**不放任何代码包/临时包**（旧 `anima_*.tar.gz` 已删除），**文件存储总占用必须 <20GB**，不要用 probe 文件试上传协议；不要把明文数据集/LUKS 密码上传。
 - [ ] 开卡：AutoDL 按量计费 → **vGPU-32GB / 3090 24GB ×1** → 镜像 **PyTorch 2.5.1 + Python 3.12 + CUDA 12.4**；数据盘保持默认 50GB 免费容量（不付费扩容）；不要共用实例跑其他任务。
 - [ ] 在实例内（JupyterLab 终端或 `screen`/`tmux`）先按 AutoDL 官方文档 `source /etc/network_turbo`，再 clone 代码到本地盘，然后只跑一个脚本（自动解密数据集、bootstrap、默认 `RANKS="32 64 128"` 且每 rank `EPOCHS=10`，逐轮生成样本/拼图后同步留档；`RANKS=32 EPOCHS=1` 可冒烟，`RANKS=32` 只跑 32）：
   ```bash
@@ -268,7 +268,7 @@
 
 ## 8. 收尾与交付
 
-- [ ] 下载/备份选定 checkpoint 与样本图；样本每 rank 488 张、约 0.8–1.2GB，3 rank 约 2.4–3.6GB；LoRA 约 7.1GB 已上传 HF `Hana-ame/anima-tsukiyo-lora`（私有）并在本地 50GB 盘留一份（如需释放本地盘可手动删除已上传副本）；记录文件名与 SHA256；确认样本已同步到 `/root/autodl-fs/tsukiyo_outputs/`，且文件存储不含 `*.safetensors` LoRA 与 state。
+- [ ] 下载/备份选定 checkpoint 与样本图；样本每 rank 488 张、约 0.8–1.2GB，3 rank 约 2.4–3.6GB；LoRA 约 7.1GB 已上传 HF `Hana-ame/anima-tsukiyo-lora`（私有）并在本地 50GB 盘留一份（如需释放本地盘可手动删除已上传副本）；确认样本已同步到 `/root/autodl-fs/tsukiyo_outputs/`，且文件存储不含 `*.safetensors` LoRA 与 state。
 - [ ] 数据合规：原图/补充图加密保存；不要在公开仓库提交 `data/`、`models/`、`uploads/`；AutoDL 文件存储保持 < 20GB；AutoDL 上只使用有权使用且平台条款合规的数据，Pixiv 补充 LUKS 不进入 AutoDL 流程。
 - [ ] 关闭云端 GPU：在控制台点“关机”（保留数据 15 天、停止 GPU 计费），不要点“释放”；确认实例已关机。若用 `AUTO_SHUTDOWN=1` 跑 wrapper，确认输出已同步后再自动关机；保留需要的 checkpoint/state。
 - [ ] 更新项目文档：本次选择、权重、seed、prompt 表版本、检测报告、耗时/费用。

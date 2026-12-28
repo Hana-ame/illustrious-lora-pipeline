@@ -21,7 +21,6 @@ AutoDL 文件存储（/root/autodl-fs，慢但可靠，20GB 免费）
   qwen_image_vae.safetensors        # 253MB VAE（已上传）
   tsukiyo_dataset_encrypted.7z      # 435 张加密数据集（约 1.28GB），训练前解密到本地盘
   tsukiyo_pixiv_supplement_luks.img # 历史文件，本 AutoDL 流程不使用
-  SHA256SUMS.txt                    # 上述模型的校验清单
   tsukiyo_outputs/                  # 从本地盘同步回来的样本/拼图/report 备份（LoRA 上传 HF，*.safetensors 与 *-state 默认不写入）
   # 不在这里放任何代码包/临时包；总量保持 <20GB（同步前默认 19GB 硬预算拦截）
 
@@ -39,7 +38,7 @@ HuggingFace 私有仓库 Hana-ame/anima-tsukiyo-lora
 
 ## 开卡前（本地 Windows / WSL）
 
-- [ ] 确认文件存储里有：核心三模型 + `tsukiyo_dataset_encrypted.7z` + `SHA256SUMS.txt`；总占用 <20GB（用控制台文件存储页核对；不要用 probe 文件测上传协议）。
+- [ ] 确认文件存储里有：核心三模型 + `tsukiyo_dataset_encrypted.7z`；总占用 <20GB（用控制台文件存储页核对；不要用 probe 文件测上传协议）。
 - [ ] 确认没有旧代码包（`anima_*.tar.gz` 已删除）；代码通过 GitHub 获取。
 - [ ] 数据集密码只从本机输入，不写进仓库/命令历史/云文档；本机密码文件为 `data/.state/encrypted_archive_password.txt`。
 - [ ] 到 AutoDL 控制台选：按量计费，**vGPU-32GB 或 3090 24GB ×1**，镜像 **PyTorch 2.5.1 / Python 3.12 / CUDA 12.4**；数据盘保持默认 50GB 免费容量（不要付费扩容）。
@@ -61,7 +60,7 @@ bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
 
 1. 确认在 `/root/autodl-tmp` 本地盘；定位仓库（若从仓库外运行会自行 clone 到 `/root/autodl-tmp/tsukiyo_run`，clone 前自动 source `/etc/network_turbo`）。
 2. 若 `data/01_dataset` 不足 435 图 + 435 字幕：从 `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` 解密解压到本地盘项目目录（交互式隐藏输入密码；也支持 `DATASET_7Z_PASSWORD_FILE` / `DATASET_7Z_PASSWORD`）；若缺 `7z` 自动 `apt-get install p7zip-full`。已存在时跳过，不会重复解压。
-3. 调 `scripts/cloud_bootstrap.sh`：本地盘/空间检查 → PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts 与依赖 → **优先从 `/root/autodl-fs` 复制核心三模型到本地盘并校验大小+SHA256，缺失或损坏再回退 `hf-mirror.com` 下载** → 全量预检失败即停。
+3. 调 `scripts/cloud_bootstrap.sh`：本地盘/空间检查 → PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts 与依赖 → **优先从 `/root/autodl-fs` 复制核心三模型到本地盘并校验大小，缺失或损坏再回退 `hf-mirror.com` 下载** → 全量预检失败即停。
 4. 默认 `RANKS="32 64 128"` 顺序跑 rank sweep，每个 rank `EPOCHS=10` 完整 epoch 00–10：该 rank 的 `epoch_00_baseline` 8 张生成后立即同步样本；每轮训练完成后**先把该轮编号 LoRA checkpoint 上传 HuggingFace 并校验远端 size**，再生成 48 张权重扫描图、立即拼出 `epoch_XX_weight_sweep.jpg` 并只把样本/拼图同步回 `/root/autodl-fs/tsukiyo_outputs/`（`HF_UPLOAD_LORA=1` 默认 `AUTODL_SYNC_LORAS=0`，`*.safetensors` LoRA 与 state 都不进文件存储，默认 19GB 预算保护 20GB 上限），再进下一轮；全部结束检查该 rank 488 格并生成跨 epoch 拼图，再进入下一个 rank。`RANKS=32 EPOCHS=1` 可只冒烟一个 rank 的第一个 epoch。
 
 完整 32→64→128 并逐轮留档（默认就是 3 rank × 10 epoch；`AUTO_SHUTDOWN=1` 全部成功后自动关机）。运行前先在终端提供 HF token（不写进仓库/命令历史）：
@@ -147,7 +146,6 @@ bash scripts/autodl_run_epoch_comparison.sh
 | `AUTO_SHUTDOWN` | `0` | `1` = 全部成功后 `/usr/bin/shutdown` |
 | `AUTO_SHUTDOWN_ON_ERROR` | `0` | `1` = 失败时也自动关机（需谨慎） |
 | `INCLUDE_WAI` | `0` | `1` = 额外准备 4.2GB WAI-ANIMA1（对照用） |
-| `SKIP_MODEL_HASH` | `0` | `1` = bootstrap 跳过 SHA256（不建议） |
 | `AUTODL_ALLOW_NON_LOCAL` | `0` | 仅本地/WSL 测试用；AutoDL 上会强制项目在 `/root/autodl-tmp/` |
 
 ## 明确不走的流程

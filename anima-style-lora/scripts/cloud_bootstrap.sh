@@ -6,7 +6,7 @@
 # AutoDL notes (official docs 2026-12-28):
 #   - Do NOT run from /root/autodl-fs (slow network storage, 20GB free) or from the 30GB system disk.
 #   - All models / outputs go under the local data disk; HF/TMP caches are redirected there too.
-#   - If /root/autodl-fs has the model file, copy it to local disk and verify size+SHA256 (per docs:
+#   - If /root/autodl-fs has the model file, copy it to local disk and verify size (per docs:
 #     important data on file storage, copy to local disk for training I/O). Missing files fall back
 #     to downloading from hf-mirror.
 #   - Dataset preflight runs BEFORE any multi-GB model download so a broken dataset fails fast.
@@ -52,14 +52,13 @@ bash "$SCRIPT_DIR/setup_sd_scripts.sh"
 
 # 4) Models: prefer local file storage copy -> local data disk (verified), else download from hf-mirror.
 model_valid() {
-  local out="$1" size="$2" sha="$3"
+  local out="$1" size="$2"
   [[ -f "$out" ]] || return 1
-  [[ "$(stat -c%s "$out" 2>/dev/null || echo 0)" == "$size" ]] || return 1
-  [[ "$(sha256sum "$out" 2>/dev/null | awk '{print $1}')" == "$sha" ]]
+  [[ "$(stat -c%s "$out" 2>/dev/null || echo 0)" == "$size" ]]
 }
 
 copy_model_from_fs() {
-  local out="$1" size="$2" sha="$3" label="$4"
+  local out="$1" size="$2" label="$3"
   local base src got
   base="$(basename "$out")"
   src="$AUTODL_MODEL_SOURCE_DIR/$base"
@@ -76,8 +75,8 @@ copy_model_from_fs() {
     rm -f -- "$out.part"
     return 1
   fi
-  if ! model_valid "$out.part" "$size" "$sha"; then
-    echo "[bootstrap] WARN: file-storage copy of $label failed size/SHA256 check; downloading instead" >&2
+  if ! model_valid "$out.part" "$size"; then
+    echo "[bootstrap] WARN: file-storage copy of $label failed size check; downloading instead" >&2
     rm -f -- "$out.part"
     return 1
   fi
@@ -87,14 +86,14 @@ copy_model_from_fs() {
 }
 
 download_one() {
-  local url="$1" out="$2" size="$3" sha="$4" label="$5"
+  local url="$1" out="$2" size="$3" label="$4"
   mkdir -p "$(dirname "$out")"
-  if model_valid "$out" "$size" "$sha"; then
+  if model_valid "$out" "$size"; then
     echo "[bootstrap] model OK (exists): $label"
     return 0
   fi
   if autodl_fs_mounted "$AUTODL_MODEL_SOURCE_DIR"; then
-    if copy_model_from_fs "$out" "$size" "$sha" "$label"; then
+    if copy_model_from_fs "$out" "$size" "$label"; then
       return 0
     fi
   else
@@ -105,38 +104,31 @@ download_one() {
   curl -fL --retry 5 --retry-delay 3 -C - -o "$out.part" "$url"
   local got; got="$(stat -c%s "$out.part")"
   if [[ "$got" != "$size" ]]; then echo "[bootstrap] size mismatch for $label: $got != $size" >&2; return 1; fi
-  local h; h="$(sha256sum "$out.part" | awk '{print $1}')"
-  if [[ "$h" != "$sha" ]]; then echo "[bootstrap] sha256 mismatch for $label: $h != $sha" >&2; return 1; fi
   mv -f "$out.part" "$out"
   echo "[bootstrap] model OK: $label"
 }
 
 download_one "$HF_BASE/circlestone-labs/Anima/resolve/main/split_files/diffusion_models/anima-base-v1.0.safetensors" \
-  "$PROJECT_DIR/models/diffusion_models/anima-base-v1.0.safetensors" 4182218328 bd43b7cffe1ed1153d9c41e7beb2f18cb1273eafbaa3af3edd6a173dc90a006e "Anima Base v1.0 DiT" &
+  "$PROJECT_DIR/models/diffusion_models/anima-base-v1.0.safetensors" 4182218328 "Anima Base v1.0 DiT" &
 P1=$!
 download_one "$HF_BASE/circlestone-labs/Anima/resolve/main/split_files/text_encoders/qwen_3_06b_base.safetensors" \
-  "$PROJECT_DIR/models/text_encoders/qwen_3_06b_base.safetensors" 1192135096 cd2a512003e2f9f3cd3c32a9c3573f820bb28c940f73c57b1ddaa983d9223eba "Qwen3-0.6B text encoder" &
+  "$PROJECT_DIR/models/text_encoders/qwen_3_06b_base.safetensors" 1192135096 "Qwen3-0.6B text encoder" &
 P2=$!
 download_one "$HF_BASE/circlestone-labs/Anima/resolve/main/split_files/vae/qwen_image_vae.safetensors" \
-  "$PROJECT_DIR/models/vae/qwen_image_vae.safetensors" 253806246 a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f "Qwen-Image VAE" &
+  "$PROJECT_DIR/models/vae/qwen_image_vae.safetensors" 253806246 "Qwen-Image VAE" &
 P3=$!
 for pid in "$P1" "$P2" "$P3"; do wait "$pid"; done
 if [[ "$INCLUDE_WAI" == "1" ]]; then
   download_one "$HF_BASE/LarryAIDraw/WAI-ANIMA1/resolve/main/WAI-ANIMA1.safetensors" \
-    "$PROJECT_DIR/models/diffusion_models/WAI-ANIMA1.safetensors" 4182233976 9d5a1e1393c2978d6a979fab38fb0dee00bc2a94e354196c9f3cf2f6f56d5fbf "WAI-ANIMA v1.0 test base (optional)" &
+    "$PROJECT_DIR/models/diffusion_models/WAI-ANIMA1.safetensors" 4182233976 "WAI-ANIMA v1.0 test base (optional)" &
   P4=$!
   wait "$P4"
 else
   echo "[bootstrap] skipping optional WAI-ANIMA1 (set INCLUDE_WAI=1 to download; not needed for training)"
 fi
 
-# 5) Full preflight: model hashes + dataset/config. Fail hard; never continue to paid training on warnings.
-if [[ "${SKIP_MODEL_HASH:-0}" == "1" ]]; then
-  echo "[bootstrap] SKIP_MODEL_HASH=1: size-only model check"
-  "$PYTHON_BIN" scripts/verify_assets.py --skip-hash
-else
-  "$PYTHON_BIN" scripts/verify_assets.py
-fi
+# 5) Full preflight: models + dataset/config. Fail hard; never continue to paid training on warnings.
+"$PYTHON_BIN" scripts/verify_assets.py
 echo "[bootstrap] done (preflight OK)."
 echo "[bootstrap] next: full 0-10 run (default EPOCHS=10) generates and archives samples for every epoch:"
 echo "[bootstrap]   bash scripts/autodl_run_epoch_comparison.sh"

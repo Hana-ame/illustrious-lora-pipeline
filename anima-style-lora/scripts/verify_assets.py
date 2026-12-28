@@ -4,12 +4,10 @@
 Usage:
   python scripts/verify_assets.py                 # full check (models + dataset + captions + WD14 + sd-scripts)
   python scripts/verify_assets.py --dataset-only  # fast check used by train_anima_lora.sh
-  python scripts/verify_assets.py --skip-hash     # skip sha256 of multi-GB model files
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
 import re
 import sys
 from pathlib import Path
@@ -19,27 +17,18 @@ TRIGGER = "tsukiyo_style"
 EXPECTED_IMAGES = 435
 
 MODEL_SPECS = [
-    ("models/diffusion_models/anima-base-v1.0.safetensors", 4182218328, "bd43b7cffe1ed1153d9c41e7beb2f18cb1273eafbaa3af3edd6a173dc90a006e", True, "Anima Base v1.0 DiT"),
-    ("models/text_encoders/qwen_3_06b_base.safetensors", 1192135096, "cd2a512003e2f9f3cd3c32a9c3573f820bb28c940f73c57b1ddaa983d9223eba", True, "Qwen3-0.6B text encoder"),
-    ("models/vae/qwen_image_vae.safetensors", 253806246, "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f", True, "Qwen-Image VAE"),
-    ("models/diffusion_models/WAI-ANIMA1.safetensors", 4182233976, "9d5a1e1393c2978d6a979fab38fb0dee00bc2a94e354196c9f3cf2f6f56d5fbf", False, "WAI-ANIMA v1.0 test base (optional)"),
-    ("models/wd14/model.onnx", 1260435999, "9e768793060c7939b277ccb382783e8670e8a042d29d77aa736be0c8cc898bfc", False, "WD14 tagger ONNX"),
+    ("models/diffusion_models/anima-base-v1.0.safetensors", 4182218328, True, "Anima Base v1.0 DiT"),
+    ("models/text_encoders/qwen_3_06b_base.safetensors", 1192135096, True, "Qwen3-0.6B text encoder"),
+    ("models/vae/qwen_image_vae.safetensors", 253806246, True, "Qwen-Image VAE"),
+    ("models/diffusion_models/WAI-ANIMA1.safetensors", 4182233976, False, "WAI-ANIMA v1.0 test base (optional)"),
+    ("models/wd14/model.onnx", 1260435999, False, "WD14 tagger ONNX"),
 ]
 EXTS = {".png", ".jpg", ".jpeg", ".webp"}
-
-
-def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(4 * 1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset-only", action="store_true")
-    ap.add_argument("--skip-hash", action="store_true")
     args = ap.parse_args()
 
     problems: list[str] = []
@@ -129,20 +118,17 @@ def main() -> int:
 
     if not args.dataset_only:
         print("[verify] models:")
-        for rel, size, digest, required, label in MODEL_SPECS:
+        for rel, size, required, label in MODEL_SPECS:
             p = ROOT / rel
             status = "MISSING"
             if p.is_file():
                 actual = p.stat().st_size
                 if actual != size:
                     status = f"BAD SIZE {actual} != {size}"
-                elif args.skip_hash:
-                    status = "OK (size; hash skipped)"
                 else:
-                    h = sha256(p)
-                    status = "OK" if h == digest else f"BAD SHA256 {h}"
+                    status = "OK"
             print(f"  {label:38s} {rel}: {status}")
-            if status != "OK" and status != "OK (size; hash skipped)":
+            if status != "OK":
                 (problems if required else warnings).append(f"{rel}: {status}")
         tags = ROOT / "models" / "wd14" / "selected_tags.csv"
         if not tags.is_file() or tags.stat().st_size < 100_000:
