@@ -105,7 +105,7 @@ def main() -> None:
     blueprint_gen = config_util.BlueprintGenerator(config_util.ConfigSanitizer(True, True, False, True))
     upstream_args = build_upstream_default_args(args)
     blueprint = blueprint_gen.generate(user_config, upstream_args)
-    dataset_group = config_util.generate_dataset_group_by_blueprint(blueprint.dataset_group)
+    dataset_group, _ = config_util.generate_dataset_group_by_blueprint(blueprint.dataset_group)
 
     if args.force:
         n_rm = clear_existing_npz(dataset_group)
