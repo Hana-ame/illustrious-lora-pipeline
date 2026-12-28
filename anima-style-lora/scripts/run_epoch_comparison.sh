@@ -29,7 +29,7 @@ cd "$PROJECT_DIR"
 source "$PROJECT_DIR/configs/train.env"
 
 EPOCHS="${EPOCHS:-10}"
-SAMPLES_ROOT="$PROJECT_DIR/outputs/samples"
+SAMPLES_ROOT="${SAMPLES_ROOT:-$PROJECT_DIR/outputs/samples}"
 STATE_DIR="$OUTPUT_DIR/${OUTPUT_NAME}-state"
 STATE_PREV="${STATE_DIR}.prev"
 FINAL_UNNUM="$OUTPUT_DIR/${OUTPUT_NAME}.safetensors"

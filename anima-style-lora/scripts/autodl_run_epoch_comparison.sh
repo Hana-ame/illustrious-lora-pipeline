@@ -9,8 +9,8 @@
 #   4. Optional auto power-off: AUTO_SHUTDOWN=1 after success, AUTO_SHUTDOWN_ON_ERROR=1 after failure.
 #
 # Usage (from /root/autodl-tmp/tsukiyo_run):
-#   EPOCHS=1 bash scripts/autodl_run_epoch_comparison.sh              # smoke test first
-#   EPOCHS=10 AUTO_SHUTDOWN=1 bash scripts/autodl_run_epoch_comparison.sh
+#   RANKS="32" EPOCHS=1 bash scripts/autodl_run_epoch_comparison.sh   # smoke one rank
+#   RANKS="32 64 128" EPOCHS=10 AUTO_SHUTDOWN=1 bash scripts/autodl_run_epoch_comparison.sh  # default rank sweep
 #   AUTODL_SYNC_AFTER_EPOCH=0 ...                                     # disable per-epoch mirror
 #   AUTODL_MIN_FREE_GB=8 ...                                          # minimum free GB on local disk
 set -euo pipefail
@@ -97,6 +97,6 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-echo "[autodl] EPOCHS=${EPOCHS:-10} (use EPOCHS=1 for first smoke test)"
+echo "[autodl] EPOCHS=${EPOCHS:-10} RANKS=${RANKS:-32 64 128} (use EPOCHS=1 RANKS=32 for first smoke test)"
 echo "[autodl] sync_after_epoch=$SYNC_AFTER_EPOCH sync_dest=$SYNC_DEST auto_shutdown=${AUTO_SHUTDOWN:-0} auto_shutdown_on_error=${AUTO_SHUTDOWN_ON_ERROR:-0}"
-bash "$SCRIPT_DIR/run_epoch_comparison.sh"
+bash "$SCRIPT_DIR/run_rank_sweep.sh"

@@ -461,6 +461,117 @@ for line in Path(prompts).read_text(encoding="utf-8").splitlines():
         )
 
 
+class RankSweepTests(unittest.TestCase):
+    """run_rank_sweep.sh: default 32/64/128 ranks, alpha=rank, lr=2e-5, isolated dirs."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rank_sweep_"))
+        self.proj = self.tmp / "proj"
+        (self.proj / "scripts").mkdir(parents=True)
+        (self.proj / "configs").mkdir(parents=True)
+        shutil.copy2(SCRIPTS / "run_rank_sweep.sh", self.proj / "scripts" / "run_rank_sweep.sh")
+        shutil.copy2(PROJECT_ROOT / "configs" / "train.env", self.proj / "configs" / "train.env")
+        stub = self.proj / "scripts" / "run_epoch_comparison.sh"
+        stub.write_text(
+            '#!/usr/bin/env bash\n'
+            'set -euo pipefail\n'
+            'PROJECT_DIR="$PWD"\n'
+            'source "$PWD/configs/train.env"\n'
+            'echo "rank=${NETWORK_DIM}|alpha=${NETWORK_ALPHA}|lr=${LEARNING_RATE}|out=${OUTPUT_DIR}|name=${OUTPUT_NAME}|samples=${SAMPLES_ROOT}|epochs=${EPOCHS}|save_precision=${SAVE_PRECISION}" >> "$PWD/rank_calls.txt"\n',
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_sweep(self, **env_overrides):
+        env = os.environ.copy()
+        env["PYTHONPATH"] = ""
+        env.update(env_overrides)
+        return subprocess.run(
+            ["bash", str(self.proj / "scripts" / "run_rank_sweep.sh")],
+            cwd=self.proj, env=env, capture_output=True, text=True, timeout=30,
+        )
+
+    def test_default_rank_order_and_isolated_paths(self):
+        r = self.run_sweep(EPOCHS="10")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        lines = (self.proj / "rank_calls.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 3, lines)
+        for line, rank in zip(lines, (32, 64, 128)):
+            root = self.proj / "outputs" / "rank_sweep" / f"rank_{rank}"
+            self.assertEqual(
+                line,
+                f"rank={rank}|alpha={rank}|lr=2e-5|out={root / 'lora'}|"
+                f"name=tsukiyo_style_anima_v1_r{rank}|samples={root / 'samples'}|"
+                "epochs=10|save_precision=bf16",
+            )
+
+    def test_rank_subset_and_validation(self):
+        r = self.run_sweep(RANKS="64 128", EPOCHS="2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        lines = (self.proj / "rank_calls.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([line.split("|")[0] for line in lines], ["rank=64", "rank=128"])
+        self.assertTrue(all("|epochs=2|" in line for line in lines))
+
+        for bad in ("32 32", "32 foo", "0", "-4"):
+            with self.subTest(bad=bad):
+                before = (self.proj / "rank_calls.txt").read_text(encoding="utf-8")
+                r = self.run_sweep(RANKS=bad)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertEqual((self.proj / "rank_calls.txt").read_text(encoding="utf-8"), before)
+
+
+class SyncTests(unittest.TestCase):
+    """autodl_sync_outputs.sh: mirror outputs, keep state dirs local, enforce 20GB budget guard."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="sync_"))
+        self.proj = self.tmp / "proj"
+        scripts = self.proj / "scripts"
+        scripts.mkdir(parents=True)
+        for name in ("autodl_sync_outputs.sh", "autodl_env.sh"):
+            shutil.copy2(SCRIPTS / name, scripts / name)
+        out = self.proj / "outputs" / "rank_sweep" / "rank_32"
+        (out / "lora" / "tsukiyo_style_anima_v1_r32-state").mkdir(parents=True)
+        (out / "lora" / "tsukiyo_style_anima_v1_r32-state" / "optimizer.bin").write_bytes(b"x" * 2048)
+        (out / "lora" / "tsukiyo_style_anima_v1_r32-000001.safetensors").write_bytes(b"w" * 512)
+        (out / "samples" / "epoch_01").mkdir(parents=True)
+        (out / "samples" / "epoch_01" / "img.png").write_bytes(b"p" * 256)
+        self.fs = self.tmp / "fs"
+        self.fs.mkdir()
+        (self.fs / "anima-base.safetensors").write_bytes(b"m" * 100)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_sync(self, **env_overrides):
+        env = os.environ.copy()
+        env["AUTODL_FS_DIR"] = str(self.fs)
+        env["AUTODL_FS_BUDGET_GB"] = "1"
+        env["AUTODL_ALLOW_NON_LOCAL"] = "1"
+        env.update(env_overrides)
+        return subprocess.run(
+            ["bash", str(self.proj / "scripts" / "autodl_sync_outputs.sh")],
+            cwd=self.proj, env=env, capture_output=True, text=True, timeout=60,
+        )
+
+    def test_mirror_excludes_state_and_keeps_checkpoints_samples(self):
+        r = self.run_sync()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        dest = self.fs / "tsukiyo_outputs" / "rank_sweep" / "rank_32"
+        self.assertTrue((dest / "lora" / "tsukiyo_style_anima_v1_r32-000001.safetensors").is_file())
+        self.assertTrue((dest / "samples" / "epoch_01" / "img.png").is_file())
+        self.assertFalse((dest / "lora" / "tsukiyo_style_anima_v1_r32-state").exists())
+
+    def test_budget_guard_aborts_before_copy(self):
+        r = self.run_sync(AUTODL_FS_BUDGET_GB="0.0000001")  # 100 bytes budget
+        self.assertEqual(r.returncode, 12, r.stdout + r.stderr)
+        self.assertIn("quota check", r.stdout)
+        dest = self.fs / "tsukiyo_outputs" / "rank_sweep" / "rank_32" / "lora"
+        self.assertFalse((dest / "tsukiyo_style_anima_v1_r32-000001.safetensors").exists())
+
+
 class WrapperSignalTests(unittest.TestCase):
     """AutoDL wrapper signal handling: signals must not look like success (rc=0)."""
 
@@ -469,8 +580,15 @@ class WrapperSignalTests(unittest.TestCase):
         self.proj = self.tmp / "proj"
         scripts = self.proj / "scripts"
         scripts.mkdir(parents=True)
-        for name in ("autodl_run_epoch_comparison.sh", "autodl_env.sh"):
+        for name in ("autodl_run_epoch_comparison.sh", "autodl_env.sh", "run_rank_sweep.sh"):
             shutil.copy2(SCRIPTS / name, scripts / name)
+        (self.proj / "configs").mkdir(parents=True, exist_ok=True)
+        (self.proj / "configs" / "train.env").write_text(
+            'OUTPUT_NAME="${OUTPUT_NAME:-mock_lora}"\n'
+            'LEARNING_RATE="${LEARNING_RATE:-2e-5}"\n'
+            'RANKS="${RANKS:-32 64 128}"\n',
+            encoding="utf-8",
+        )
         self.marker = self.tmp / "shutdown_called"
         fake_shutdown = self.tmp / "fake_shutdown.sh"
         fake_shutdown.write_text(

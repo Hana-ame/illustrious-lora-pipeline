@@ -76,6 +76,9 @@ ARGS=(
   --persistent_data_loader_workers
 )
 [[ "${SAVE_STATE:-0}" == "1" ]] && ARGS+=(--save_state)
+if [[ -n "${SAVE_PRECISION:-}" ]]; then
+  ARGS+=(--save_precision "$SAVE_PRECISION")
+fi
 [[ "$QWEN_IMAGE_VAE_2D" == "1" ]] && ARGS+=(--qwen_image_vae_2d)
 if [[ "$GRADIENT_CHECKPOINTING_SKIP_BLOCKS" =~ ^[0-9]+$ ]] && [[ "$GRADIENT_CHECKPOINTING_SKIP_BLOCKS" -gt 0 ]]; then
   ARGS+=(--gradient_checkpointing_skip_blocks "$GRADIENT_CHECKPOINTING_SKIP_BLOCKS")

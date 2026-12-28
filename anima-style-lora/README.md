@@ -21,13 +21,13 @@
 | WAI-ANIMA v1.0（出图/测试用） | `models/diffusion_models/WAI-ANIMA1.safetensors` | 与 Civitai 2544636 / version 2983680 的 `WAI-ANIMA1.safetensors` SHA256 一致 |
 | WD14 打标模型 | `models/wd14/model.onnx`、`selected_tags.csv` | 仅重新打标时需要；训练不需要 |
 | 训练入口 | `scripts/train_anima_lora.sh` + `configs/train.env` | 官方 `kohya-ss/sd-scripts` 的 `anima_train_network.py`（不是 SDXL 的脚本） |
-| 云机一键启动 | `scripts/autodl_oneclick.sh`、`scripts/cloud_bootstrap.sh`、`scripts/setup_sd_scripts.sh` | 一个脚本：解密数据集到本地盘 → PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts 与依赖 → 优先从文件存储复制核心模型并校验（缺则 hf-mirror 下载）→ 全量预检失败即停 → 默认 EPOCHS=10 完整跑 0–10 并在每轮结束后生成样本、拼图并同步留档（`EPOCHS=1` 可手动冒烟）；默认跳过 WAI |
+| 云机一键启动 | `scripts/autodl_oneclick.sh`、`scripts/cloud_bootstrap.sh`、`scripts/setup_sd_scripts.sh` | 一个脚本：解密数据集到本地盘 → PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts 与依赖 → 优先从文件存储复制核心模型并校验（缺则 hf-mirror 下载）→ 全量预检失败即停 → 默认按 `RANKS="32 64 128"` 顺序跑 rank sweep（每 rank `EPOCHS=10` 完整 0–10，逐轮生成样本/拼图并同步留档；`RANKS=32 EPOCHS=1` 可快速冒烟）；默认跳过 WAI |
 | AutoDL 适配 | `scripts/autodl_*.sh`、`docs/autodl_deployment.md` | 代码走 GitHub clone（文件存储不放代码包）、本地盘守卫、HF/TMP 缓存到数据盘、每 epoch 同步 outputs 回文件存储、可选自动关机 |
 | 预检 | `scripts/verify_assets.py` | 校验 435 张图、字幕、模型大小/SHA256、dataset.toml |
 
 ## 云端开训（AutoDL 适配）
 
-> 依据 2026-12-28 全量读取的 AutoDL 帮助文档（93 页）适配；完整检查清单见 [docs/autodl_deployment.md](docs/autodl_deployment.md)。**默认单脚本跑完整 epoch 00–10：每轮训练后生成 48 张样本图、立即拼出该轮 `epoch_XX_weight_sweep.jpg` 并同步文件存储留档，再进下一轮；全部完成检查 488 格。需要先压测可显式 `EPOCHS=1` 冒烟。**
+> 依据 2026-12-28 全量读取的 AutoDL 帮助文档（93 页）适配；完整检查清单见 [docs/autodl_deployment.md](docs/autodl_deployment.md)。**默认按 `RANKS="32 64 128"` 顺序扫 rank：每个 rank 跑完整 epoch 00–10（每轮训练后生成 48 张样本图、立即拼出该轮 `epoch_XX_weight_sweep.jpg` 并同步文件存储留档，再进下一轮；全部结束检查 488 格）。rank/alpha 均默认=32/64/128 对应值，LR=2e-5，保存精度 bf16。需要先压测可显式 `RANKS=32 EPOCHS=1` 冒烟。**
 
 关键约束（官方文档）：
 - `/root/autodl-fs`：网络共享存储，可靠、实例释放后仍在，但 IO 一般、小文件慢、20GB 内免费（超出 ¥0.01/GB/日），**只放模型/加密数据包/输出备份**，不在上面解压或训练；账号连续 3 个月未登录或欠费 >50 元会被清空。
@@ -42,24 +42,28 @@
 # 1) 按 AutoDL 官方文档先开启学术加速（GitHub clone 前）
 source /etc/network_turbo
 git clone --depth 1 https://github.com/Hana-ame/illustrious-lora-pipeline.git /root/autodl-tmp/tsukiyo_run
-# 2) 单脚本完成：解密数据集到本地盘 → bootstrap → 默认 EPOCHS=10 训练；epoch 00 + 每轮 48 张图与拼图逐轮归档
+# 2) 单脚本完成：解密数据集到本地盘 → bootstrap → 默认 RANKS="32 64 128"、每 rank EPOCHS=10；每个 rank 的 epoch 00 + 每轮 48 张图与拼图逐轮归档
 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
-# 3) 可选：全部成功后自动关机（默认已是完整 0–10；想先冒烟用 EPOCHS=1）
-EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
+# 3) 可选：全部 rank 成功后自动关机（默认就是 32→64→128 完整跑；想先冒烟用 RANKS=32 EPOCHS=1；只跑 32 用 RANKS=32）
+RANKS="32 64 128" EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
 ```
 
 - **学术加速（官方《学术资源加速》文档）**：在实例终端访问 GitHub 前先 `source /etc/network_turbo`；使用完建议 `unset http_proxy && unset https_proxy`，避免影响正常网络。`autodl_oneclick.sh` 在 clone/update 仓库前会自动 `source /etc/network_turbo`，`setup_sd_scripts.sh` 在拉取 sd-scripts 的 GitHub fetch/clone 前自动加载、clone 完成后在 pip 安装前取消代理（`AUTODL_USE_TURBO=0` 可关闭）。
-- `scripts/autodl_oneclick.sh` 会自动从 `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` 解密解压到本地盘（已存在则跳过；缺 `7z` 自动安装 p7zip-full；密码交互式隐藏输入，也支持 `DATASET_7Z_PASSWORD_FILE` / `DATASET_7Z_PASSWORD`），随后调 `cloud_bootstrap.sh` 并进入 `autodl_run_epoch_comparison.sh`；默认 `EPOCHS=10`（完整 0–10 逐轮留图归档，`EPOCHS=1` 可手动冒烟），可透传 `AUTO_SHUTDOWN` 等变量。
-- `scripts/autodl_run_epoch_comparison.sh` 会拒绝在 `/root/autodl-fs` 或 30GB 系统盘运行，自动把 `HF_HOME`/`TMPDIR` 指到 `/root/autodl-tmp/cache`，检查本地盘余量；epoch 00 基线生成后、每个 epoch 的 48 张样本 + `epoch_XX_weight_sweep.jpg` 生成后、以及结束时把 `outputs/` 同步到 `/root/autodl-fs/tsukiyo_outputs/`（可用 `AUTODL_SYNC_DEST` 改，不删除目标已有文件）；失败时即使没开自动关机也会尝试把已有输出同步回去。
+- `scripts/autodl_oneclick.sh` 会自动从 `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` 解密解压到本地盘（已存在则跳过；缺 `7z` 自动安装 p7zip-full；密码交互式隐藏输入，也支持 `DATASET_7Z_PASSWORD_FILE` / `DATASET_7Z_PASSWORD`），随后调 `cloud_bootstrap.sh` 并进入 `autodl_run_epoch_comparison.sh`；默认 `RANKS="32 64 128"`、`EPOCHS=10`（每 rank 完整 0–10 逐轮留图归档），可透传 `RANKS` / `EPOCHS` / `AUTO_SHUTDOWN` 等变量；`RANKS=32 EPOCHS=1` 可先冒烟，`RANKS=32` 只跑 32。
+- `scripts/run_rank_sweep.sh` 按 `RANKS` 顺序执行 `run_epoch_comparison.sh`：每个 rank 使用 `alpha=rank`、`lr=LEARNING_RATE`，输出与样本完全隔离在 `outputs/rank_sweep/rank_<n>/{lora,samples}/`（重跑同一命令按 rank/epoch 断点续跑；`RANKS="64 128"` 可跳过已完成的 32）。
+- `scripts/autodl_run_epoch_comparison.sh` 会拒绝在 `/root/autodl-fs` 或 30GB 系统盘运行，自动把 `HF_HOME`/`TMPDIR` 指到 `/root/autodl-tmp/cache`，检查本地盘余量；rank 00 基线生成后、每个 epoch 的 48 张样本 + `epoch_XX_weight_sweep.jpg` 生成后、以及结束时把 `outputs/` 中**LoRA checkpoint 与样本**同步到 `/root/autodl-fs/tsukiyo_outputs/`（可用 `AUTODL_SYNC_DEST` 改，不删除目标已有文件）；`*-state` 训练状态目录只留本地盘用于续跑，默认不同步到文件存储（`AUTODL_SYNC_STATES=1` 可打开）；同步前做配额预估，默认整个文件存储超过 `AUTODL_FS_BUDGET_GB=19`GB 就拒绝复制并报错退出；失败时即使没开自动关机也会尝试把已有输出同步回去。
 - `scripts/cloud_bootstrap.sh` 先跑 `verify_assets.py --dataset-only` 再准备模型：优先从 `/root/autodl-fs` 复制同名核心模型到本地盘并校验大小/SHA256（符合官方“文件存储存重要数据、训练前拷到本地盘”的建议），文件存储缺失/损坏时才从 `hf-mirror.com` 下载；默认只下三件套（约 5.6GB），WAI-ANIMA1 需 `INCLUDE_WAI=1`；末尾全量 `verify_assets.py` 失败直接退出，不带着错误配置开卡训练。
-- 产出：`outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors` … `-000010.safetensors`（逐 epoch 快照）；评测图/拼图/488 格 `cartesian_report.json` 在 `outputs/samples/`；中断复原见下文。核心逐 epoch 脚本仍是 `scripts/run_epoch_comparison.sh`，但 AutoDL 上建议始终走 `autodl_oneclick.sh` / `autodl_run_epoch_comparison.sh`。
+- 产出：每个 rank 独立目录 `outputs/rank_sweep/rank_<n>/lora/tsukiyo_style_anima_v1_r<n>-000001.safetensors` … `-000010.safetensors`（逐 epoch 快照，bf16 保存约 92/184/368MB per file for 32/64/128）；评测图/拼图/488 格 `cartesian_report.json` 在 `outputs/rank_sweep/rank_<n>/samples/`；中断复原见下文。核心逐 epoch 脚本仍是 `scripts/run_epoch_comparison.sh`，但 AutoDL 上建议始终走 `autodl_oneclick.sh` / `autodl_run_epoch_comparison.sh`。
 
-**时间/成本估算**：不要沿用旧固定估算。435 张 × 10 epoch = 4350 step，另加 488 张评测图（8 基线 + 10×48；出图可能占大头）；如显式 `EPOCHS=1` 先冒烟，可在冒烟里记录真实 `s/it` 与单张出图耗时，再按 3090 实时时价（参考 ¥1.7/h）估算总费用。无卡模式 ¥0.1/h，不能用于 GPU 训练。
+**时间/成本估算**：不要沿用旧固定估算。默认 3 个 rank ×（435 张 × 10 epoch = 4350 step）+ 3×488 张评测图（每 rank 8 基线 + 10×48；出图可能占大头），总训练步数和费用约为单 rank 的 3 倍；如先 `RANKS=32 EPOCHS=1` 冒烟，记录真实 `s/it` 与单张出图耗时，再按 3090 实时时价（参考 ¥1.7/h）估算。无卡模式 ¥0.1/h，不能用于 GPU 训练。先只跑 rank 32 用 `RANKS=32`，结果不够再 `RANKS="64 128"` 续跑。
 
 ## 可调参数（`configs/train.env`）
 
-- `MAX_TRAIN_EPOCHS`（默认 10）：435 张 × 10 = 4350 步；主入口逐 epoch 训练并保留 1–10 每轮 checkpoint，可从中回退选最优 epoch，不必预先押注某一轮。
-- `NETWORK_DIM` / `NETWORK_ALPHA`（默认 16 / 8）：官方示例是 dim 8；16 是画师风格常用默认，显存/文件更小可改 8。
+- `MAX_TRAIN_EPOCHS`（默认 10）：435 张 × 10 = 4350 步（每个 rank 独立跑 10 epoch）；主入口逐 epoch 训练并保留 1–10 每轮 checkpoint，可从中回退选最优 epoch，不必预先押注某一轮。
+- `NETWORK_DIM` / `NETWORK_ALPHA`（默认 32 / 32）：Anima 官方模型卡建议 rank 32 从 LR `2e-5` 起步、只训练 UNet/DiT、不训 LLM adapter；画风 LoRA 采用 `alpha=dim`（缩放 1.0）。单 rank 文件 bf16 约 92MB（rank32）/184MB（rank64）/368MB（rank128），FP32 翻倍。
+- `LEARNING_RATE`（默认 2e-5）：Anima 对高 LR 敏感，不要沿用 SDXL 的 1e-4；需要调整只用环境变量覆盖或改 `configs/train.env`。
+- `SAVE_PRECISION`（默认 bf16）：`--save_precision bf16` 把 LoRA 文件体积减半，训练本身仍由 `MIXED_PRECISION=bf16` 控制；设为空可回到 sd-scripts 默认 FP32。
+- `RANKS`（默认 `32 64 128`）：`scripts/run_rank_sweep.sh` 依次训练的 rank 列表；每个 rank `alpha=rank`、独立 `outputs/rank_sweep/rank_<n>/{lora,samples}/`。`RANKS=32` 只跑 32，`RANKS="64 128"` 跳过 32 续跑后续 rank；非法/重复 rank 会直接拒绝。
 - `GRADIENT_CHECKPOINTING_SKIP_BLOCKS`（默认 0）：16GB 卡可试 7（约 +3GB 显存，略快），OOM 就回 0。
 - `BLOCKS_TO_SWAP`（默认 0）：实在 OOM 才设 >0（CPU↔GPU 换块，会变慢）。
 - `QWEN_IMAGE_VAE_2D=1`：官方推荐的 2D VAE 路径，缓存更快、VAE 峰值显存约 1/3。
@@ -71,7 +75,7 @@ EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scr
 - **必须 bf16**：fp16 在 Anima 上会 NaN；`--fp8_base` 对 Anima 不支持（会被脚本忽略/警告）。
 - `--cache_text_encoder_outputs` 与 `shuffle_caption`、`caption_tag_dropout_rate`、`token_warmup_step`、`caption_dropout_rate>0` 互斥；本项目 `dataset.toml` 已设 `shuffle_caption=false` 且移除了 `caption_dropout_rate`（预检脚本会拦截 >0 的配置）。
 - 训练用 `anima_train_network.py` + `--network_module networks.lora_anima`，**不是** SDXL/Illustrious 的 `sdxl_train_network.py`。
-- 出图验证：ComfyUI 用 Anima 工作流加载 `anima-base-v1.0.safetensors`（或 `WAI-ANIMA1.safetensors`）+ Qwen3 TE + Qwen-Image VAE，挂 `outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1.safetensors`，提示词以 `tsukiyo_style, 1girl, solo, ...` 开头；若用 WAI-ANIMA 出图，验证风格泛化更直观。
+- 出图验证：ComfyUI 用 Anima 工作流加载 `anima-base-v1.0.safetensors`（或 `WAI-ANIMA1.safetensors`）+ Qwen3 TE + Qwen-Image VAE，挂 `outputs/rank_sweep/rank_32/lora/tsukiyo_style_anima_v1_r32.safetensors`（或对应 rank/epoch checkpoint），提示词以 `tsukiyo_style, 1girl, solo, ...` 开头；若用 WAI-ANIMA 出图，验证风格泛化更直观。
 - 数据来源为 e-hentai 画师画集，仅用于个人本地/自控环境/合规租卡训练，勿再分发原图或模型；在 AutoDL 上仅运行你有权使用且平台条款允许的数据（详见 AutoDL 合规说明）。
 - `data/00_raw_original/` 原图保留不动；`data/01_dataset/` 是训练用规范化副本（去重/跳过损坏/过小图，详见 `_dataset_stats.json`）。
 - 本机（Windows）仅完成数据/模型准备，未在本地跑训练；本地验证脚本：`python scripts/verify_assets.py --skip-hash`。
@@ -82,56 +86,60 @@ EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scr
 
 ```bash
 # AutoDL 上从仓库根目录解析脚本路径执行（wrapper 自动同步输出回文件存储）
-# 默认单脚本即 EPOCHS=10 完整 0–10 并逐轮画图/拼图归档；可选先冒烟：EPOCHS=1 bash ...
+# 默认单脚本即 RANKS="32 64 128"、每 rank EPOCHS=10 完整 0–10 并逐轮画图/拼图归档；
+# 可选先冒烟：RANKS=32 EPOCHS=1 bash ...；只跑单 rank：RANKS=32 bash ...
 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
 ```
 
-脚本会自动化：先生成 epoch 00（无 LoRA 基线，8 张）并同步留档 → 第 1 个 epoch 训练完成后生成 epoch_01 的 48 张全组合图，立即重建 `epoch_XX_weight_sweep.jpg` 并同步留档 → 用 `--save_state`/`--resume` 续训第 2…10 个 epoch，每完成一个 epoch 立刻生成该 epoch 的 48 张全组合图、该轮拼图并同步归档 → 最后重建跨 epoch 拼图 `outputs/samples/epoch_00-10_compare.jpg` 并检查 488 格完整性。
+脚本会按 `RANKS` 顺序自动化（每 rank 完全隔离在 `outputs/rank_sweep/rank_<n>/`）：先生成 `samples/epoch_00_baseline`（无 LoRA 基线，8 张）并同步留档 → 第 1 个 epoch 训练完成后生成 `samples/epoch_01` 的 48 张全组合图，立即重建 `epoch_01_weight_sweep.jpg` 并同步留档 → 用 `--save_state`/`--resume` 续训第 2…10 个 epoch，每完成一个 epoch 立刻生成该 epoch 的 48 张全组合图、该轮拼图并同步归档 → 最后重建跨 epoch 拼图 `samples/epoch_00-10_compare.jpg` 并检查 488 格完整性 → 进入下一个 rank。
 
-**10 epoch 全笛卡尔积方案**：`epoch(1–10) × weight(0.2/0.4/0.6/0.8/1.0/1.2) × prompt/seed(8 条)` = 每个 epoch `48` 张、10 个 epoch `480` 张；加上 `epoch_00_baseline` 的 8 张基线，**总计 488 张**。每个组合恰好一张图：
+**10 epoch 全笛卡尔积方案（每个 rank 各一份）**：`epoch(1–10) × weight(0.2/0.4/0.6/0.8/1.0/1.2) × prompt/seed(8 条)` = 每个 epoch `48` 张、10 个 epoch `480` 张；加上 `epoch_00_baseline` 的 8 张基线，**每个 rank 总计 488 张**（默认 3 个 rank 共 1464 张）。每个组合恰好一张图：
 
-- `outputs/samples/epoch_00_baseline/`：无 LoRA 基线，8 张（8 条 prompt/seed）
-- `outputs/samples/epoch_XX/weights/w_0.20/` … `w_1.20/`：每个权重目录 8 张（全 8 条 prompt/seed），每个 epoch 共 6×8=48 张
-- `outputs/samples/epoch_XX/epoch_XX_weight_sweep.jpg`：该 epoch 权重对比拼图（7 行=base + 6 权重 × 8 列=8 个 prompt/seed）
-- `outputs/samples/epoch_00-10_compare.jpg`：跨 epoch 对比拼图（11 行=base + epoch1–10 × 8 列，统一取权重 1.00）
-- `outputs/samples/cartesian_report.json`：488 个格子的完整性检测报告
-- `outputs/samples/pipeline.log`：带时间戳的启动/续跑/epoch 阶段日志，用于查看中断停在哪一步
+- `outputs/rank_sweep/rank_<n>/samples/epoch_00_baseline/`：无 LoRA 基线，8 张（8 条 prompt/seed）
+- `outputs/rank_sweep/rank_<n>/samples/epoch_XX/weights/w_0.20/` … `w_1.20/`：每个权重目录 8 张（全 8 条 prompt/seed），每个 epoch 共 6×8=48 张
+- `outputs/rank_sweep/rank_<n>/samples/epoch_XX/epoch_XX_weight_sweep.jpg`：该 epoch 权重对比拼图（7 行=base + 6 权重 × 8 列=8 个 prompt/seed）
+- `outputs/rank_sweep/rank_<n>/samples/epoch_00-10_compare.jpg`：跨 epoch 对比拼图（11 行=base + epoch1–10 × 8 列，统一取权重 1.00）
+- `outputs/rank_sweep/rank_<n>/samples/cartesian_report.json`：488 个格子的完整性检测报告
+- `outputs/rank_sweep/rank_<n>/samples/pipeline.log`：带时间戳的启动/续跑/epoch 阶段日志，用于查看中断停在哪一步
 
 ### 中断复原（断点续跑）
 
-SSH 断开、Ctrl-C 或机器重启后，**在 AutoDL 上直接重新执行 `EPOCHS=10 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh`（或只跑 wrapper `EPOCHS=10 bash scripts/autodl_run_epoch_comparison.sh`；本地/自控环境用 `EPOCHS=10 bash scripts/run_epoch_comparison.sh`）即可**，不要删除 `outputs/tsukiyo_style_lora/*-state`、`*-state.prev` 或已经生成的编号 checkpoint。脚本会自动：
+SSH 断开、Ctrl-C 或机器重启后，**在 AutoDL 上直接重新执行 `bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh`（或只跑 wrapper；本地/自控环境用 `bash scripts/run_epoch_comparison.sh`）即可**，不要删除各 rank 的 `*-state`、`*-state.prev` 或已经生成的编号 checkpoint。默认 `RANKS=32 64 128` 会逐 rank 检查：已完成的 rank/epoch 自动跳过并从下一步继续，未完成的 rank 从自己的 state 续跑。脚本会自动：
 
 - 校验编号 checkpoint（safetensors 头/连续 data_offsets/数据长度 + `ss_epoch` 匹配）→ 通过就跳过该 epoch 训练；
 - 训练中断在 epoch 1 → 从头重跑（旧的 state 与 `.prev` 备份一起移到 `.stale`）；中断在 epoch e≥2 → 校验 state 目录（`train_state.json` 的 `current_epoch == e-1`，且 `model.safetensors`、`optimizer.bin`、`scheduler.bin`、`random_states_0.pkl` 均存在且未截断）后 `--resume` 继续；state 写入中断时从 `*-state.prev` 原子恢复；备份 state 时先复制到临时目录校验通过再原子替换，且不会覆盖已经有效的备份；
 - 训练完成且 state 已推进到 epoch e，但编号快照缺失 → 用无编号 `<output_name>.safetensors`（校验 `ss_epoch == e`）原子补回；若只有无编号 checkpoint 而 state 未到 e（保存中途崩溃的边界），则从 `.prev` 恢复并重训该 epoch，不会误跳过；
 - 样本目录中 8 个 seed 齐全、每张图片都能用 Pillow 完整解码且尺寸为 832×1216 → 跳过；缺图/截断/尺寸不符/重复 → 清空该目录后重生成，避免重复 seed；
-- 每个 epoch 的 48 张样本和 `epoch_XX_weight_sweep.jpg` 生成后立即同步；末尾再重建全量拼图和 488 格笛卡尔积报告（拼图失败会直接报错，不再静默继续）；`outputs/.run_epoch_comparison.lock` 防两个主入口同时跑，锁 fd 不会被子进程继承；锁冲突使用专用退出码 75（与训练脚本 1–15 常规退出码区分，AutoDL wrapper 不会因此触发失败同步或自动关机）；只在 `LR_SCHEDULER=constant` 时允许逐 epoch 续训（其它调度器会丢调度进度，直接拒绝运行）。
+- 每个 epoch 的 48 张样本和 `epoch_XX_weight_sweep.jpg` 生成后立即把 LoRA 与样本镜像到文件存储（**`*-state`/`*-state.prev` 默认只留本地盘，不同步**）；同步前做全盘配额预估，默认整个 `/root/autodl-fs` 超过 19GB 就直接拒绝并报错，防止碰到 20GB 免费上限；末尾再重建全量拼图和 488 格笛卡尔积报告（拼图失败会直接报错，不再静默继续）；`outputs/.run_epoch_comparison.lock` 防两个主入口同时跑，锁 fd 不会被子进程继承；锁冲突使用专用退出码 75（与训练脚本 1–15 常规退出码区分，AutoDL wrapper 不会因此触发失败同步或自动关机）；只在 `LR_SCHEDULER=constant` 时允许逐 epoch 续训（其它调度器会丢调度进度，直接拒绝运行）。
 - AutoDL wrapper 对信号中断（Ctrl-C/SIGTERM/SIGHUP）按非零失败处理（rc=130/143/129），不会误把中断当成成功去触发 `AUTO_SHUTDOWN=1`；若开启 `AUTO_SHUTDOWN_ON_ERROR=1`，中断会先尝试同步已有输出再关机。
 
-主轴完成后，可选超参探索（学习率、LoRA dim/alpha、调度器、caption dropout）见 `FROM_SCRATCH.md` 第 7.5 节。
+主轴（rank 32/64/128 顺序扫描）完成后，可选超参探索（学习率、caption dropout、优化器等）见 `FROM_SCRATCH.md` 第 7.5 节。
 
 单独运行权重扫描：
 
 ```bash
-# 默认权重 0.2 0.4 0.6 0.8 1.0 1.2
-bash scripts/generate_weight_sweep.sh outputs/samples/epoch_01/weights outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors
+# 以 rank 32 为例（其他 rank 把 rank_32 换成 rank_64 / rank_128）
+bash scripts/generate_weight_sweep.sh outputs/rank_sweep/rank_32/samples/epoch_01/weights outputs/rank_sweep/rank_32/lora/tsukiyo_style_anima_v1_r32-000001.safetensors
 # 自定义权重列表（也可在 configs/train.env 里改 WEIGHT_SWEEP）
-bash scripts/generate_weight_sweep.sh outputs/samples/epoch_01/weights <ckpt> 0.3 0.5 0.7 1.0
+bash scripts/generate_weight_sweep.sh outputs/rank_sweep/rank_32/samples/epoch_01/weights <ckpt> 0.3 0.5 0.7 1.0
 # 单张/指定权重生成
-bash scripts/generate_anima_samples.sh outputs/samples/test_w08 <ckpt> 0.8
+bash scripts/generate_anima_samples.sh outputs/rank_sweep/rank_32/samples/test_w08 <ckpt> 0.8
 # 重新拼权重对比图
-python scripts/make_weight_grid.py outputs/samples
+python scripts/make_weight_grid.py outputs/rank_sweep/rank_32/samples
 # 笛卡尔积完整性检测（epoch × 权重 × prompt/seed）
-python scripts/check_sweep_cartesian.py outputs/samples
+python scripts/check_sweep_cartesian.py outputs/rank_sweep/rank_32/samples
 ```
 
-`check_sweep_cartesian.py` 会按 active 配置检查完整笛卡尔积：`epoch_00_baseline` 对应 `eval_prompts.txt` 全部 8 个 seed；每个 `epoch_XX/weights/w_XX` 都对应 `eval_prompts.txt` 全部 8 个 seed（6 个权重全查）；10 epoch 共 488 格。缺失、重复、多余图片/目录、无法解析 seed、空文件/截断/无法解码或尺寸不符的图片都会报 FAIL，并写 `outputs/samples/cartesian_report.json`；`run_epoch_comparison.sh` 末尾也会自动跑一次。
+`check_sweep_cartesian.py` 会按 active 配置检查完整笛卡尔积：`epoch_00_baseline` 对应 `eval_prompts.txt` 全部 8 个 seed；每个 `epoch_XX/weights/w_XX` 都对应 `eval_prompts.txt` 全部 8 个 seed（6 个权重全查）；每个 rank 10 epoch 共 488 格。缺失、重复、多余图片/目录、无法解析 seed、空文件/截断/无法解码或尺寸不符的图片都会报 FAIL，并写该 rank 的 `samples/cartesian_report.json`；`run_epoch_comparison.sh` 末尾也会自动跑一次。
 
-也可以单独运行：
+单独运行单个 rank；或直接手动单 epoch：
 
 ```bash
+bash scripts/run_epoch_comparison.sh        # 默认单 rank：outputs/tsukiyo_style_lora + outputs/samples（不经过 run_rank_sweep.sh）
+# 或走 rank sweep（默认 32 64 128；可只选一个）
+RANKS=32 bash scripts/run_rank_sweep.sh
 bash scripts/generate_anima_samples.sh outputs/samples/epoch_00_baseline
-# 单个 epoch 训练：
+# 单个 epoch 训练（手动时 OUTPUT_DIR/OUTPUT_NAME 沿用默认单 rank 目录）：
 INITIAL_EPOCH=1 MAX_TRAIN_EPOCHS=1 SNAPSHOT_EPOCH_CKPT=1 SAVE_EVERY_N_EPOCHS=1 SAVE_STATE=1 bash scripts/train_anima_lora.sh
 # 续训下一个 epoch（必须用 RESUME 状态目录，不能只加载 LoRA 权重）：
 RESUME="$PWD/outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-state" INITIAL_EPOCH=2 MAX_TRAIN_EPOCHS=2 SNAPSHOT_EPOCH_CKPT=1 SAVE_EVERY_N_EPOCHS=1 SAVE_STATE=1 bash scripts/train_anima_lora.sh
@@ -140,7 +148,7 @@ bash scripts/generate_anima_samples.sh outputs/samples/epoch_01/weights/w_1.00 o
 
 逐 epoch 续训时，`RESUME` 指向的 `*-state` 目录恢复 model / optimizer / LR scheduler / Python、torch、CUDA、numpy RNG 状态；`INITIAL_EPOCH` 指定本次训练的 epoch 序号（1-based），`SNAPSHOT_EPOCH_CKPT=1` 会生成该 epoch 的 `*-00000e.safetensors`。只把上一轮 LoRA 权重作为 `--network_weights` 继续训练不等价，因为优化器动量、LR 调度器和随机状态会重置。
 
-样本目录：10 epoch 全笛卡尔积共 488 张，约 0.8–1.2 GB；训练 wrapper 会把 `outputs/` 镜像到 `/root/autodl-fs/tsukiyo_outputs/`，确认本地下载/备份完成后才考虑清理云端临时目录；训练检查点和 state 保留在云端（关机后数据保留 15 天），方便继续加 epoch。
+样本目录：每个 rank 的 488 张全笛卡尔积图约 0.8–1.2 GB，3 rank 合计约 2.4–3.6 GB；训练 wrapper 会把 `outputs/` 镜像到 `/root/autodl-fs/tsukiyo_outputs/`（只含 LoRA/样本，`*-state` 留本地盘；同步前按全盘 19GB 预算拦截，绝不传超 20GB），确认本地下载/备份完成后才考虑清理云端临时目录；训练检查点和 state 保留在云端本地盘（关机后数据保留 15 天），方便继续加 epoch。rank 32/64/128 默认 bf16 产物：LoRA 文件约 7.1GB（11 个/rank）+ 样本约 2.4–3.6GB，加上现有模型/数据集约 7GB，文件存储约 16.5–17.7GB < 20GB。
 
 ## Pixiv 补充数据（LUKS 镜像，仅本地/自控环境）
 
