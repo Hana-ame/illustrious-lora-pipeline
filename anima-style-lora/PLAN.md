@@ -24,7 +24,7 @@
 # 2. 数据准备
 
 - 训练用图片：ehentai 435 张（data/01_dataset，435 图 + 435 caption）。
-- Pixiv 补充：27 张封在 128MB LUKS2+ext4 镜像（本地/自控环境使用，本 AutoDL 流程不并入）。
+- Pixiv 补充：27 张封在 128MB LUKS2+ext4 镜像。
 - 底层模型：Anima-Base v1.0 4.18GB + Qwen3-0.6B 文本编码器 1.19GB + Qwen-Image VAE 253MB；可选 WAI-ANIMA1 4.18GB（默认跳过）。
 
 ## 2.1 打标
@@ -34,7 +34,7 @@
 ## 2.2 打包
 
 - 使用 gz 或 7z 加密；加密数据集 tsukiyo_dataset_encrypted.7z（约 1.28GB）已上传到 AutoDL 文件存储根目录。
-- 尝试 LUKS + Loop 设备：已做 128MB LUKS2 镜像（27 张），本地/自控环境用；AutoDL 上不并入。
+- 尝试 LUKS + Loop 设备：已做 128MB LUKS2 镜像（27 张）。
 - 远端只保留数据/模型/备份：核心三模型 + `tsukiyo_dataset_encrypted.7z` + `SHA256SUMS.txt`；**文件存储不放任何代码包**（旧代码包已全部删除），代码直接 GitHub clone。
 
 # 3. 环境准备
