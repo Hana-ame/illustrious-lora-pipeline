@@ -30,7 +30,7 @@ anima-style-lora/
     ├── 06_build_grids.sh              # 增量（--epoch N）或全量生成 11 张对比拼图
     ├── 07_eval_5seed_rank32.sh        # Rank 32 独立 5-seed 评测（16×5×2 = 160 张，动态展开）
     ├── 07_eval_5seed_rank64.sh        # Rank 64 独立 5-seed 评测（16×5×2 = 160 张，动态展开）
-    └── 08_archive_to_remote.sh        # 显式归档到 HF / /root/autodl-fs 并校验大小（支持 --skip-hf）
+    └── 08_archive_to_remote.sh        # 显式归档到 HF / 本地盘 /root/autodl-tmp/tsukiyo_v2_archive 并校验大小（支持 --skip-hf）
 ```
 
 ## 标准运行顺序（全程免交互，一条命令跑完关机）
@@ -49,5 +49,6 @@ cd /root/autodl-tmp/tsukiyo_v2/anima-style-lora
 ## 关键参数说明
 
 - **数据与底模拉取**：`01_stage_to_tmp.sh` 默认通过 `HF_ENDPOINT=https://hf-mirror.com` 拉取 `HF_DATASET_REPO`；3 个底模优先复用 `/root/models` 或 `/root/autodl-fs`，缺失时同样走 `hf-mirror.com` 从 `circlestone-labs/Anima` 下载。
+- **归档位置**：`08_archive_to_remote.sh` 将 LoRA（仅 `.safetensors`）/ samples / grids / eval_5seed / configs 归档到本地数据盘 `/root/autodl-tmp/tsukiyo_v2_archive/rank_<n>` 并校验字节大小；不写入 `/root/autodl-fs`。
 - **Rank / Alpha**：`configs/train.env` 默认 `RANK64_ALPHA=32`、`RANK32_ALPHA=32`（均支持环境变量覆写）。
 - **评测出图量**：单 rank `05` 共 496 张（16 baseline + 10 epoch × 3 weight × 16 prompt）；`06` 生成 11 张拼图；`07` 仅对最终选定 epoch/weight 生成 160 张（80 base + 80 LoRA）。
