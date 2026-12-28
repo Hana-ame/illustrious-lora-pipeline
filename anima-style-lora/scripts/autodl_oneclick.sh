@@ -14,6 +14,7 @@
 # Common overrides:
 #   EPOCHS=1 (default smoke test) / EPOCHS=10 for full run
 #   AUTO_SHUTDOWN=1 AUTO_SHUTDOWN_ON_ERROR=1
+#   AUTODL_USE_TURBO=1 (default) sources /etc/network_turbo before clone/update; 0 disables
 #   DATASET_7Z_PASSWORD=... or DATASET_7Z_PASSWORD_FILE=... (otherwise prompt securely)
 #   AUTODL_SKIP_TRAIN=1 (bootstrap only), AUTODL_UPDATE_REPO=1, AUTODL_REPO_DIR=...
 set -euo pipefail
@@ -21,6 +22,30 @@ set -euo pipefail
 REPO_URL="${AUTODL_REPO_URL:-https://github.com/Hana-ame/illustrious-lora-pipeline.git}"
 REPO_BRANCH="${AUTODL_REPO_BRANCH:-main}"
 DEFAULT_REPO_DIR="/root/autodl-tmp/tsukiyo_run"
+NETWORK_TURBO_FILE="${AUTODL_NETWORK_TURBO_FILE:-/etc/network_turbo}"
+AUTODL_TURBO_LOADED=0
+
+# AutoDL official docs (学术资源加速): source /etc/network_turbo before GitHub/HuggingFace
+# access; unset http_proxy/https_proxy afterwards (the proxy can affect normal traffic).
+autodl_turbo_on() {
+  [[ "${AUTODL_USE_TURBO:-1}" == "1" ]] || return 0
+  [[ -f "$NETWORK_TURBO_FILE" ]] || return 0
+  # shellcheck disable=SC1090
+  if source "$NETWORK_TURBO_FILE"; then
+    AUTODL_TURBO_LOADED=1
+    echo "[oneclick] sourced $NETWORK_TURBO_FILE (AutoDL academic proxy for GitHub/HuggingFace)"
+  else
+    echo "[oneclick] WARN: failed to source $NETWORK_TURBO_FILE; continuing without academic proxy" >&2
+  fi
+}
+
+autodl_turbo_off() {
+  if [[ "${AUTODL_TURBO_LOADED:-0}" == "1" ]]; then
+    unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY no_proxy NO_PROXY || true
+    AUTODL_TURBO_LOADED=0
+    echo "[oneclick] unset academic proxy env after GitHub operations"
+  fi
+}
 
 # If this script is executed from an existing checkout, reuse that checkout;
 # otherwise use the default local-disk location and clone if needed.
@@ -59,16 +84,20 @@ if [[ ! -f "$REPO_DIR/anima-style-lora/scripts/autodl_oneclick.sh" ]]; then
     echo "[oneclick] Set AUTODL_REPO_DIR to an empty/new path or move the existing directory aside." >&2
     exit 2
   fi
+  autodl_turbo_on
   mkdir -p "$(dirname "$REPO_DIR")"
   echo "[oneclick] cloning $REPO_URL -> $REPO_DIR"
   git clone --depth 1 --branch "$REPO_BRANCH" "$REPO_URL" "$REPO_DIR"
+  autodl_turbo_off
 fi
 
 if [[ "${AUTODL_UPDATE_REPO:-0}" == "1" && -d "$REPO_DIR/.git" ]]; then
+  autodl_turbo_on
   echo "[oneclick] updating repo (ff-only): $REPO_DIR"
   if ! git -C "$REPO_DIR" pull --ff-only origin "$REPO_BRANCH"; then
     echo "[oneclick] WARN: repo update failed (local edits or diverged history); using existing checkout." >&2
   fi
+  autodl_turbo_off
 fi
 
 PROJECT_DIR="$REPO_DIR/anima-style-lora"

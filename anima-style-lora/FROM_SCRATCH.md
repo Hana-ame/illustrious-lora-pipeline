@@ -142,10 +142,11 @@
   ```
 - [ ] 云端开机后（仓库/工作目录在 `/root/autodl-tmp/tsukiyo_run`，不是系统盘/文件存储）准备环境；推荐直接用单脚本（会自动调用 `cloud_bootstrap.sh`、解密数据集并按 `EPOCHS` 开训）：
   ```bash
+  source /etc/network_turbo
   git clone --depth 1 https://github.com/Hana-ame/illustrious-lora-pipeline.git /root/autodl-tmp/tsukiyo_run
   bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
   ```
-  也可在 `cd /root/autodl-tmp/tsukiyo_run/anima-style-lora` 后单独跑 `bash scripts/cloud_bootstrap.sh`：
+  按 AutoDL 官方《学术资源加速》文档，GitHub 操作前先 `source /etc/network_turbo`（`autodl_oneclick.sh` 在 clone/update 前、`setup_sd_scripts.sh` 在拉取 sd-scripts 前也会自动加载，并在 GitHub 操作后 unset 代理）。也可在 `cd /root/autodl-tmp/tsukiyo_run/anima-style-lora` 后单独跑 `bash scripts/cloud_bootstrap.sh`：
   - 脚本先检查本地盘位置与剩余空间（默认要求 ≥12GB）、PyTorch≥2.5/CUDA、`verify_assets.py --dataset-only`；任一项失败在准备模型前退出。
   - 默认把 `HF_HOME`/`TMPDIR` 指到 `/root/autodl-tmp/cache`，装固定 `SD_SCRIPTS_COMMIT=88ff6b5391e89822d0463df8769591273d0d28b1` 的 sd-scripts；**优先从 `/root/autodl-fs` 复制核心三模型到本地盘并校验大小+SHA256，文件存储没有/损坏才从 `hf-mirror.com` 下载**（约 5.6GB；WAI-ANIMA1 需 `INCLUDE_WAI=1`），末尾全量 `verify_assets.py` 不通过即停。
   - 确认项：PyTorch≥2.5 + CUDA 12 可用、`vendor/sd-scripts/anima_train_network.py` 存在、`nvidia-smi` 显存≥16GB（推荐 24GB）、bf16 可用。
@@ -156,8 +157,9 @@
 
 - [ ] 确认 AutoDL 文件存储（`/root/autodl-fs`）已有：`anima-base-v1.0.safetensors`、`qwen_3_06b_base.safetensors`、`qwen_image_vae.safetensors`、`tsukiyo_dataset_encrypted.7z`、`SHA256SUMS.txt`；**不放任何代码包/临时包**（旧 `anima_*.tar.gz` 已删除），**文件存储总占用必须 <20GB**，不要用 probe 文件试上传协议；不要把明文数据集/LUKS 密码上传。
 - [ ] 开卡：AutoDL 按量计费 → **vGPU-32GB / 3090 24GB ×1** → 镜像 **PyTorch 2.5.1 + Python 3.12 + CUDA 12.4**；数据盘保持默认 50GB 免费容量（不付费扩容）；不要共用实例跑其他任务。
-- [ ] 在实例内（JupyterLab 终端或 `screen`/`tmux`）clone 代码到本地盘，然后只跑一个脚本（自动解密数据集、bootstrap、默认 1 epoch 冒烟）：
+- [ ] 在实例内（JupyterLab 终端或 `screen`/`tmux`）先按 AutoDL 官方文档 `source /etc/network_turbo`，再 clone 代码到本地盘，然后只跑一个脚本（自动解密数据集、bootstrap、默认 1 epoch 冒烟）：
   ```bash
+  source /etc/network_turbo
   git clone --depth 1 https://github.com/Hana-ame/illustrious-lora-pipeline.git /root/autodl-tmp/tsukiyo_run
   bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
   ```

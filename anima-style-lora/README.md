@@ -39,7 +39,8 @@
 镜像选带 **PyTorch 2.5.1 + Python 3.12 + CUDA 12.4** 的 AutoDL 镜像；GPU 选 **vGPU-32GB / 3090 24GB ×1**（备选 4090 24GB；A4000 16GB 是底线、可能 OOM）。**文件存储不放任何代码包**：代码直接 GitHub clone；文件存储只留核心三模型、加密数据集 `tsukiyo_dataset_encrypted.7z`、`SHA256SUMS.txt` 和训练后的 outputs 备份。实例内（JupyterLab 终端或 `screen`/`tmux`）clone 后只跑一个脚本：
 
 ```bash
-# 1) 代码直接 clone 到本地数据盘
+# 1) 按 AutoDL 官方文档先开启学术加速（GitHub clone 前）
+source /etc/network_turbo
 git clone --depth 1 https://github.com/Hana-ame/illustrious-lora-pipeline.git /root/autodl-tmp/tsukiyo_run
 # 2) 单脚本完成：解密数据集到本地盘 → bootstrap（优先从文件存储复制模型并校验）→ 默认 1 epoch 冒烟
 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
@@ -47,6 +48,7 @@ bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
 EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
 ```
 
+- **学术加速（官方《学术资源加速》文档）**：在实例终端访问 GitHub 前先 `source /etc/network_turbo`；使用完建议 `unset http_proxy && unset https_proxy`，避免影响正常网络。`autodl_oneclick.sh` 在 clone/update 仓库前会自动 `source /etc/network_turbo`，`setup_sd_scripts.sh` 在拉取 sd-scripts 的 GitHub fetch/clone 前自动加载、clone 完成后在 pip 安装前取消代理（`AUTODL_USE_TURBO=0` 可关闭）。
 - `scripts/autodl_oneclick.sh` 会自动从 `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` 解密解压到本地盘（已存在则跳过；缺 `7z` 自动安装 p7zip-full；密码交互式隐藏输入，也支持 `DATASET_7Z_PASSWORD_FILE` / `DATASET_7Z_PASSWORD`），随后调 `cloud_bootstrap.sh` 并进入 `autodl_run_epoch_comparison.sh`；默认 `EPOCHS=1`，可透传 `AUTO_SHUTDOWN` 等变量。
 - `scripts/autodl_run_epoch_comparison.sh` 会拒绝在 `/root/autodl-fs` 或 30GB 系统盘运行，自动把 `HF_HOME`/`TMPDIR` 指到 `/root/autodl-tmp/cache`，检查本地盘余量，每个 epoch 及结束时把 `outputs/` 同步到 `/root/autodl-fs/tsukiyo_outputs/`（可用 `AUTODL_SYNC_DEST` 改，不删除目标已有文件）；失败时即使没开自动关机也会尝试把已有输出同步回去。
 - `scripts/cloud_bootstrap.sh` 先跑 `verify_assets.py --dataset-only` 再准备模型：优先从 `/root/autodl-fs` 复制同名核心模型到本地盘并校验大小/SHA256（符合官方“文件存储存重要数据、训练前拷到本地盘”的建议），文件存储缺失/损坏时才从 `hf-mirror.com` 下载；默认只下三件套（约 5.6GB），WAI-ANIMA1 需 `INCLUDE_WAI=1`；末尾全量 `verify_assets.py` 失败直接退出，不带着错误配置开卡训练。

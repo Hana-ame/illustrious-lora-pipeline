@@ -48,12 +48,13 @@
 
 - [ ] 确认文件存储有核心三模型 + `tsukiyo_dataset_encrypted.7z` + `SHA256SUMS.txt`，无任何代码包，总占用 <20GB。
 - [ ] 创建并开机 vGPU-32GB / 3090 24GB（余额目前 ¥0.00，尚未开机，不会产生费用）。
-- [ ] 在实例内（JupyterLab 终端或 screen/tmux）clone 代码到本地盘并只跑一个脚本：
+- [ ] 在实例内（JupyterLab 终端或 screen/tmux）先按官方文档开启学术加速，再 clone 代码到本地盘并只跑一个脚本：
   ```bash
+  source /etc/network_turbo
   git clone --depth 1 https://github.com/Hana-ame/illustrious-lora-pipeline.git /root/autodl-tmp/tsukiyo_run
   bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
   ```
-  `autodl_oneclick.sh` 会自动：定位/确认本地盘 → 从 `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` 解密解压 435 图 + 435 字幕到本地盘（已存在跳过；密码交互式隐藏输入）→ `cloud_bootstrap.sh`（空间/PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts + 依赖 → 优先从文件存储复制核心三模型到本地盘并校验，缺则 hf-mirror 下载 → 全量预检失败即停）→ 默认 `EPOCHS=1` 进入 `autodl_run_epoch_comparison.sh` 冒烟训练。
+  `autodl_oneclick.sh` 会自动：clone/update 前 source `/etc/network_turbo`（GitHub 操作完成后 unset 代理）→ 定位/确认本地盘 → 从 `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` 解密解压 435 图 + 435 字幕到本地盘（已存在跳过；密码交互式隐藏输入）→ `cloud_bootstrap.sh`（空间/PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts + 依赖，其中 setup_sd_scripts 的 GitHub fetch/clone 前也会自动加载代理 → 优先从文件存储复制核心三模型到本地盘并校验，缺则 hf-mirror 下载 → 全量预检失败即停）→ 默认 `EPOCHS=1` 进入 `autodl_run_epoch_comparison.sh` 冒烟训练。
 - [ ] 另开终端跑 `nvidia-smi` 与 `python -c "import torch; print(torch.__version__, torch.cuda.is_available())"` 确认 GPU 可见。
 - 现状：TODO，尚未在 GPU 上实跑。
 

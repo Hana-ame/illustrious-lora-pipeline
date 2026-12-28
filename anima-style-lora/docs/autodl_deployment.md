@@ -43,16 +43,19 @@ AutoDL 文件存储（/root/autodl-fs，慢但可靠，20GB 免费）
 
 ## 实例内：clone + 单个脚本开跑（推荐）
 
-在实例终端（JupyterLab 终端或 `screen`/`tmux`）里先 clone，然后只跑一个脚本：
+在实例终端（JupyterLab 终端或 `screen`/`tmux`）里先按官方《学术资源加速》文档开启代理，再 clone，然后只跑一个脚本：
 
 ```bash
+source /etc/network_turbo
 git clone --depth 1 https://github.com/Hana-ame/illustrious-lora-pipeline.git /root/autodl-tmp/tsukiyo_run
 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
 ```
 
+> 官方文档要求访问 GitHub 前 `source /etc/network_turbo`，使用完建议 `unset http_proxy && unset https_proxy` 避免影响正常网络。脚本内部也会处理：`autodl_oneclick.sh` 在 clone/update 仓库前自动加载 `/etc/network_turbo` 并在之后 unset；`setup_sd_scripts.sh` 在拉取 sd-scripts 的 GitHub fetch/clone 前自动加载、clone 完成后在 pip 安装前 unset。`AUTODL_USE_TURBO=0` 可关闭这一默认行为。
+
 `autodl_oneclick.sh` 按顺序完成：
 
-1. 确认在 `/root/autodl-tmp` 本地盘；定位仓库（若从仓库外运行会自行 clone 到 `/root/autodl-tmp/tsukiyo_run`）。
+1. 确认在 `/root/autodl-tmp` 本地盘；定位仓库（若从仓库外运行会自行 clone 到 `/root/autodl-tmp/tsukiyo_run`，clone 前自动 source `/etc/network_turbo`）。
 2. 若 `data/01_dataset` 不足 435 图 + 435 字幕：从 `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` 解密解压到本地盘项目目录（交互式隐藏输入密码；也支持 `DATASET_7Z_PASSWORD_FILE` / `DATASET_7Z_PASSWORD`）；若缺 `7z` 自动 `apt-get install p7zip-full`。已存在时跳过，不会重复解压。
 3. 调 `scripts/cloud_bootstrap.sh`：本地盘/空间检查 → PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts 与依赖 → **优先从 `/root/autodl-fs` 复制核心三模型到本地盘并校验大小+SHA256，缺失或损坏再回退 `hf-mirror.com` 下载** → 全量预检失败即停。
 4. 默认 `EPOCHS=1` 先跑 1 epoch 冒烟（baseline 8 张 → 训练 epoch 1 → 权重扫描 48 张 → 拼图/完整性检测 → 每 epoch 输出同步回 `/root/autodl-fs/tsukiyo_outputs/`）。
@@ -109,6 +112,7 @@ EPOCHS=1 bash scripts/autodl_run_epoch_comparison.sh
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `EPOCHS` | `1`（oneclick）/ `10`（wrapper 直跑） | 冒烟用 `1`；完整用 `10`；续跑保持 `10` 自动跳过已完成 epoch |
+| `AUTODL_USE_TURBO` | `1` | 在 GitHub clone/update、sd-scripts fetch/clone 前 source `/etc/network_turbo`，完成后 unset 代理；`0` 关闭 |
 | `DATASET_7Z_PASSWORD` / `DATASET_7Z_PASSWORD_FILE` | 空（交互式隐藏输入） | 数据集 7z 密码；不要写进仓库/云端/日志 |
 | `AUTODL_DATASET_ARCHIVE` | `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` | 数据集加密包路径 |
 | `AUTODL_MODEL_SOURCE_DIR` | `/root/autodl-fs` | bootstrap 先从该目录复制同名模型到本地盘并校验 |

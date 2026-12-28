@@ -9,6 +9,30 @@ REPO_URL="${SD_SCRIPTS_REPO:-https://github.com/kohya-ss/sd-scripts.git}"
 MIRROR_URL="${SD_SCRIPTS_MIRROR:-https://ghproxy.net/https://github.com/kohya-ss/sd-scripts.git}"
 SD_SCRIPTS_COMMIT="${SD_SCRIPTS_COMMIT:-88ff6b5391e89822d0463df8769591273d0d28b1}"
 PYTHON_BIN="${PYTHON_BIN:-python}"
+NETWORK_TURBO_FILE="${AUTODL_NETWORK_TURBO_FILE:-/etc/network_turbo}"
+SD_TURBO_LOADED=0
+
+# AutoDL docs 学术资源加速: load the proxy for GitHub fetch/clone, then turn it off
+# before pip installs / normal traffic (the proxy may affect normal network).
+sd_turbo_on() {
+  [[ "${AUTODL_USE_TURBO:-1}" == "1" ]] || return 0
+  [[ -f "$NETWORK_TURBO_FILE" ]] || return 0
+  # shellcheck disable=SC1090
+  if source "$NETWORK_TURBO_FILE"; then
+    SD_TURBO_LOADED=1
+    echo "[setup] sourced $NETWORK_TURBO_FILE (AutoDL academic proxy for GitHub)"
+  else
+    echo "[setup] WARN: failed to source $NETWORK_TURBO_FILE; continuing without academic proxy" >&2
+  fi
+}
+
+sd_turbo_off() {
+  if [[ "${SD_TURBO_LOADED:-0}" == "1" ]]; then
+    unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY no_proxy NO_PROXY || true
+    SD_TURBO_LOADED=0
+    echo "[setup] unset academic proxy env after GitHub clone/fetch"
+  fi
+}
 
 echo "[setup] python: $("$PYTHON_BIN" --version)"
 "$PYTHON_BIN" - <<'PY'
@@ -41,6 +65,7 @@ fetch_pinned_commit() {
 }
 
 if [[ ! -d "$SD_SCRIPTS_DIR/.git" ]]; then
+  sd_turbo_on
   mkdir -p "$(dirname "$SD_SCRIPTS_DIR")"
   echo "[setup] cloning sd-scripts -> $SD_SCRIPTS_DIR (pin=${SD_SCRIPTS_COMMIT:-main})"
   if ! fetch_pinned_commit "$SD_SCRIPTS_DIR" "$REPO_URL"; then
@@ -55,6 +80,7 @@ if [[ ! -d "$SD_SCRIPTS_DIR/.git" ]]; then
       }
     fi
   fi
+  sd_turbo_off
 else
   cur="$(git -C "$SD_SCRIPTS_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
   echo "[setup] sd-scripts already cloned at $SD_SCRIPTS_DIR (HEAD=$cur; keep existing checkout)"

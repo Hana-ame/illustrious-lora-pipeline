@@ -27,12 +27,9 @@ PYTHON_BIN="${PYTHON_BIN:-python}"
 INCLUDE_WAI="${INCLUDE_WAI:-0}"
 AUTODL_MODEL_SOURCE_DIR="${AUTODL_MODEL_SOURCE_DIR:-$AUTODL_FS_DIR}"
 
-# Optional AutoDL academic acceleration (GitHub/HuggingFace only); off by default so hf-mirror works normally.
-if [[ "${AUTODL_USE_TURBO:-0}" == "1" && -f /etc/network_turbo ]]; then
-  # shellcheck disable=SC1091
-  source /etc/network_turbo
-  echo "[bootstrap] sourced /etc/network_turbo (AutoDL academic acceleration)"
-fi
+# AutoDL academic proxy for GitHub is handled inside setup_sd_scripts.sh (source
+# /etc/network_turbo before clone/fetch, unset before pip installs). Model copies
+# from /root/autodl-fs and hf-mirror downloads run without the proxy env.
 
 # 1) PyTorch >= 2.5 + CUDA check (bf16 mandatory)
 "$PYTHON_BIN" - <<'PY'
