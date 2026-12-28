@@ -52,3 +52,4 @@ cd /root/autodl-tmp/tsukiyo_v2/anima-style-lora
 - **归档位置**：`08_archive_to_remote.sh` 将 LoRA（仅 `.safetensors`）/ samples / grids / eval_5seed / configs 归档到本地数据盘 `/root/autodl-tmp/tsukiyo_v2_archive/rank_<n>` 并校验字节大小；不写入 `/root/autodl-fs`。
 - **Rank / Alpha**：`configs/train.env` 默认 `RANK64_ALPHA=32`、`RANK32_ALPHA=32`（均支持环境变量覆写）。
 - **评测出图量**：单 rank `05` 共 496 张（16 baseline + 10 epoch × 3 weight × 16 prompt）；`06` 生成 11 张拼图；`07` 仅对最终选定 epoch/weight 生成 160 张（80 base + 80 LoRA）。
+- **评测 LoRA 显存常驻**：esident_eval.py 在评测开始前一次性把全部待用 epoch 的 LoRA 低秩因子预加载进 GPU 显存（r64 每份约 175MB，10 份约 1.75GB），merge 模式同时把命中层的干净原始权重备份常驻 GPU（按 r64 280 层估算约 3.36GB）；切换 epoch/权重系数不再逐 epoch 读盘、逐层 .to(cuda) 或 CPU↔GPU 搬运。当前 05 观察占用约 6.7GB，新增约 5.1GB，24GB 显存预计余量充足。

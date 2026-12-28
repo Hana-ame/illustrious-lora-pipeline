@@ -31,7 +31,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -127,12 +127,15 @@ def parse_prompt_file(
 
 class AnimaLoRAHotSwapper:
     """
-    低秩常驻、零漂移、亚秒级 Anima DiT LoRA 热切器。
+    全显存常驻、零漂移、纯显存切换的 Anima DiT LoRA 热切器。
     支持两种模式：
-      - merge: 首次命中目标层时在 CPU 备份干净原始权重，仅在 GPU 存低秩 (down, up, scale)
-               (~92MB r32 / ~184MB r64)；切权重系数时逐层现算 W = W_orig + (up @ down) * (scale * w)
-               覆写 GPU 参数（省 ~3.8GB 显存、零前向 hook 开销、零 BF16 漂移）。
-      - hook : 使用 PyTorch forward hook 动态叠加 LoRA，不修改原权重（省 CPU 内存）。
+      - merge: 评测开始前一次性将全部待用 epoch 的 LoRA 低秩因子预加载进 GPU 显存
+               (r64 每份约 175MB，10 份约 1.75GB)，并首次命中目标层时把干净原始权重
+               备份也常驻 GPU 显存 (r64 280 层约 3.36GB)；之后切 epoch / 权重系数全部在
+               GPU 显存内完成，不再读磁盘、不再逐层 .to(cuda)、不产生 CPU<->GPU 搬运。
+               前向零 hook 开销、零 BF16 漂移。
+      - hook : 预加载到显存的低秩因子通过 PyTorch forward hook 动态叠加，不修改原权重，
+               也不需要在 GPU 备份干净权重（切换 epoch 仅换 hook 引用的显存张量）。
     """
 
     def __init__(self, anima: nn.Module, device: torch.device, mode: str = "merge"):
@@ -145,9 +148,11 @@ class AnimaLoRAHotSwapper:
                 kohya_key = name.replace(".", "_")
                 self.module_map[kohya_key] = mod
 
-        # 干净原始权重备份（仅备份实际被 LoRA 修改过的层，常驻 CPU）
+        # 干净原始权重备份（仅备份实际被 LoRA 修改过的层，常驻 GPU 显存）
         self.clean_backups: Dict[str, torch.Tensor] = {}
-        # 当前已加载 epoch 的低秩因子 (down, up, scale)，仅占 ~92-184MB GPU 显存
+        # 全部待用 LoRA 的显存预加载缓存: path -> {layer_key: (down, up, scale)}
+        self.lora_cache: Dict[Path, Dict[str, Tuple[torch.Tensor, torch.Tensor, float]]] = {}
+        # 当前激活 epoch 的低秩因子视图（直接引用 lora_cache 里的 GPU 张量，不复制）
         self.active_factors: Dict[str, Tuple[torch.Tensor, torch.Tensor, float]] = {}
         self.hooks: List[torch.utils.hooks.RemovableHandle] = []
         self.current_multiplier: float = 0.0
@@ -168,9 +173,9 @@ class AnimaLoRAHotSwapper:
             with torch.no_grad():
                 for key in list(self.active_factors.keys()):
                     mod = self.module_map[key]
-                    mod.weight.data.copy_(
-                        self.clean_backups[key].to(device=mod.weight.device, dtype=mod.weight.dtype)
-                    )
+                    backup = self.clean_backups.get(key)
+                    if backup is not None:
+                        mod.weight.data.copy_(backup)
         else:
             for h in self.hooks:
                 h.remove()
@@ -179,12 +184,12 @@ class AnimaLoRAHotSwapper:
         self.active_factors.clear()
         self.current_multiplier = 0.0
         self.current_lora_path = None
-        if self.device.type == "cuda":
-            torch.cuda.empty_cache()
+        # 不清理 self.lora_cache：预加载的 LoRA 低秩因子继续常驻显存
 
-    def load_lora(self, lora_path: Path) -> int:
-        t0 = time.perf_counter()
-        self.unload()
+    def _load_factors_to_gpu(
+        self, lora_path: Path
+    ) -> Dict[str, Tuple[torch.Tensor, torch.Tensor, float]]:
+        """从磁盘读取一份 LoRA，匹配 DiT 层并把低秩因子一次性搬到 GPU 显存常驻。"""
         sd = load_file(str(lora_path), device="cpu")
 
         grouped: Dict[str, Dict[str, torch.Tensor]] = {}
@@ -199,7 +204,7 @@ class AnimaLoRAHotSwapper:
                 prefix = k[: -len(".alpha")]
                 grouped.setdefault(prefix, {})["alpha"] = v
 
-        matched = 0
+        factors: Dict[str, Tuple[torch.Tensor, torch.Tensor, float]] = {}
         with torch.no_grad():
             for prefix, parts in grouped.items():
                 if "down" not in parts or "up" not in parts:
@@ -208,34 +213,109 @@ class AnimaLoRAHotSwapper:
                 if resolved is None:
                     continue
                 key, mod = resolved
-                down = parts["down"].to(device=self.device, dtype=torch.bfloat16)
-                up = parts["up"].to(device=self.device, dtype=torch.bfloat16)
+                down = parts["down"].to(device=self.device, dtype=torch.bfloat16).contiguous()
+                up = parts["up"].to(device=self.device, dtype=torch.bfloat16).contiguous()
                 rank = down.shape[0]
                 alpha = float(parts["alpha"].item()) if "alpha" in parts else float(rank)
                 scale = alpha / float(rank)
 
                 if self.mode == "merge" and key not in self.clean_backups:
-                    self.clean_backups[key] = mod.weight.data.detach().to("cpu").clone()
+                    # 干净原始权重常驻 GPU 显存（r64 280 层约 3.36GB），不再放 CPU 来回搬运
+                    self.clean_backups[key] = mod.weight.data.detach().clone()
 
-                self.active_factors[key] = (down, up, scale)
-                matched += 1
+                factors[key] = (down, up, scale)
 
-        if matched == 0:
+        if not factors:
             raise RuntimeError(
                 f"LoRA {lora_path} 未匹配到任何 Anima DiT 层！请检查权重格式是否为 networks.lora_anima。"
             )
+        return factors
+
+    def preload_loras(self, lora_paths: Iterable[Path]) -> int:
+        """一次性把全部待用 LoRA 文件加载进 GPU 显存并常驻；之后切 epoch 不再读盘。"""
+        todo: List[Path] = []
+        seen = set()
+        for path in lora_paths:
+            lp = Path(path)
+            if lp not in seen:
+                seen.add(lp)
+                todo.append(lp)
+        todo = [lp for lp in todo if lp not in self.lora_cache]
+        if not todo:
+            logger.info("LoRA 显存缓存已就绪，跳过重复预加载 (%d 份已常驻)", len(self.lora_cache))
+            return 0
+
+        t0 = time.perf_counter()
+        for lp in todo:
+            t1 = time.perf_counter()
+            factors = self._load_factors_to_gpu(lp)
+            self.lora_cache[lp] = factors
+            logger.info(
+                "LoRA 预加载进显存: %s (匹配 %d 层, 耗时 %.2fs)",
+                lp.name,
+                len(factors),
+                time.perf_counter() - t1,
+            )
+
+        elapsed = time.perf_counter() - t0
+        if self.device.type == "cuda":
+            torch.cuda.synchronize()
+            vram_mb = torch.cuda.memory_allocated() / (1024 ** 2)
+            logger.info(
+                "全部 LoRA 预加载完成: %d 份常驻 GPU 显存 (新增 %d 份, 耗时 %.2fs, 当前 GPU 已分配 %.0f MiB)",
+                len(self.lora_cache),
+                len(todo),
+                elapsed,
+                vram_mb,
+            )
+        else:
+            logger.info(
+                "全部 LoRA 预加载完成: %d 份常驻显存 (新增 %d 份, 耗时 %.2fs)",
+                len(self.lora_cache),
+                len(todo),
+                elapsed,
+            )
+        return len(todo)
+
+    def load_lora(self, lora_path: Path) -> int:
+        t0 = time.perf_counter()
+        lora_path = Path(lora_path)
+        if lora_path not in self.lora_cache:
+            # 兼容单独调用：先恢复当前干净权重，再把这一个 LoRA 预加载进显存
+            if self.active_factors:
+                self.unload()
+            self.preload_loras([lora_path])
+
+        factors = self.lora_cache[lora_path]
+
+        if self.mode == "merge":
+            # 纯 GPU->GPU 恢复干净权重（为下一轮 set_multiplier 做准备；无磁盘/CPU 搬运）
+            restore_keys = set(self.active_factors.keys()) | set(factors.keys())
+            with torch.no_grad():
+                for key in restore_keys:
+                    mod = self.module_map[key]
+                    backup = self.clean_backups.get(key)
+                    if backup is not None:
+                        mod.weight.data.copy_(backup)
+        else:
+            for h in self.hooks:
+                h.remove()
+            self.hooks.clear()
+
+        self.active_factors = factors
+        self.current_multiplier = 0.0
+        self.current_lora_path = lora_path
 
         if self.mode == "hook":
             self._register_hooks()
 
-        self.current_lora_path = lora_path
         logger.info(
-            "热载 LoRA 完成: %s (匹配 %d 层, 低秩常驻, 耗时 %.2fs)",
+            "热切 LoRA 完成(显存缓存): %s (匹配 %d 层, 从显存加载, 耗时 %.3fs)",
             lora_path.name,
-            matched,
+            len(factors),
             time.perf_counter() - t0,
         )
-        return matched
+        return len(factors)
 
     def _register_hooks(self) -> None:
         for key, (down, up, scale) in self.active_factors.items():
@@ -261,7 +341,7 @@ class AnimaLoRAHotSwapper:
             with torch.no_grad():
                 for key, (down, up, scale) in self.active_factors.items():
                     mod = self.module_map[key]
-                    base = self.clean_backups[key].to(device=self.device, dtype=torch.bfloat16)
+                    base = self.clean_backups[key]  # 已常驻 GPU 显存 bf16，无需 H2D 拷贝
                     if multiplier == 0.0:
                         mod.weight.data.copy_(base)
                     else:
@@ -715,12 +795,19 @@ def main() -> None:
             total_gen += g
             total_skip += s
 
+        lora_files_by_epoch: Dict[int, Path] = {}
         for ep in args.epochs:
             lora_file = lora_dir / f"{args.lora_prefix}-{ep:06d}.safetensors"
-            if not lora_file.is_file():
+            if lora_file.is_file():
+                lora_files_by_epoch[ep] = lora_file
+            else:
                 logger.warning("跳过缺失的 epoch %02d 权重: %s", ep, lora_file)
-                continue
 
+        pending_epochs: List[Tuple[int, Path]] = []
+        for ep in args.epochs:
+            lora_file = lora_files_by_epoch.get(ep)
+            if lora_file is None:
+                continue
             ep_pending = False
             for w in args.weights:
                 w_dir = out_root / f"epoch_{ep:02d}" / f"w_{w:.1f}"
@@ -734,7 +821,13 @@ def main() -> None:
                 logger.info("Epoch %02d 全部权重目录已完整，跳过加载 LoRA", ep)
                 total_skip += len(args.weights) * len(eval_items)
                 continue
+            pending_epochs.append((ep, lora_file))
 
+        if pending_epochs:
+            # 先把全部待评测 epoch 的 LoRA 一次性预加载进 GPU 显存并常驻
+            swapper.preload_loras([lf for _, lf in pending_epochs])
+
+        for ep, lora_file in pending_epochs:
             swapper.load_lora(lora_file)
             for w in args.weights:
                 w_dir = out_root / f"epoch_{ep:02d}" / f"w_{w:.1f}"
@@ -773,6 +866,7 @@ def main() -> None:
         lora_file = lora_dir / f"{args.lora_prefix}-{args.target_epoch:06d}.safetensors"
         if not lora_file.is_file():
             raise FileNotFoundError(f"找不到目标 epoch 权重: {lora_file}")
+        swapper.preload_loras([lora_file])
         swapper.load_lora(lora_file)
         swapper.set_multiplier(args.target_weight)
 
