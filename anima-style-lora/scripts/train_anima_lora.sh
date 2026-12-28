@@ -67,7 +67,9 @@ ARGS=(
   --mixed_precision "$MIXED_PRECISION"
   --gradient_checkpointing
   --cache_latents
+  --cache_latents_to_disk
   --cache_text_encoder_outputs
+  --cache_text_encoder_outputs_to_disk
   --vae_chunk_size 64
   --vae_disable_cache
   --attn_mode "$ATTN_MODE"

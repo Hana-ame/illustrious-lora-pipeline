@@ -78,6 +78,7 @@ RANKS="32 64 128" EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/an
 
 - **必须 bf16**：fp16 在 Anima 上会 NaN；`--fp8_base` 对 Anima 不支持（会被脚本忽略/警告）。
 - `--cache_text_encoder_outputs` 与 `shuffle_caption`、`caption_tag_dropout_rate`、`token_warmup_step`、`caption_dropout_rate>0` 互斥；本项目 `dataset.toml` 已设 `shuffle_caption=false` 且移除了 `caption_dropout_rate`（预检脚本会拦截 >0 的配置）。
+- 已开 `--cache_latents_to_disk` + `--cache_text_encoder_outputs_to_disk`：以前每个 epoch 起步都要重编 435 张图的 latent（VAE 逐张 ~2 张/秒，3m45s，GPU 利用率均值只剩 ~30%）；to_disk 后 npz 落盘，下一个 epoch 起起步 ~45s（2026-12-28 实测，详见 [docs/gpu_usage_epoch_startup.md](docs/gpu_usage_epoch_startup.md)）。第一次开 to_disk 的那个 epoch 仍要付一次全量编码。
 - 训练用 `anima_train_network.py` + `--network_module networks.lora_anima`，**不是** SDXL/Illustrious 的 `sdxl_train_network.py`。
 - 出图验证：ComfyUI 用 Anima 工作流加载 `anima-base-v1.0.safetensors`（或 `WAI-ANIMA1.safetensors`）+ Qwen3 TE + Qwen-Image VAE，挂 `outputs/rank_sweep/rank_32/lora/tsukiyo_style_anima_v1_r32.safetensors`（或对应 rank/epoch checkpoint；也可从 HuggingFace 私有仓库 `Hana-ame/anima-tsukiyo-lora` 的 `rank_<n>/<filename>` 下载），提示词以 `tsukiyo_style, 1girl, solo, ...` 开头；若用 WAI-ANIMA 出图，验证风格泛化更直观。
 - 数据来源为 e-hentai 画师画集，仅用于个人本地/自控环境/合规租卡训练，勿再分发原图或模型；在 AutoDL 上仅运行你有权使用且平台条款允许的数据（详见 AutoDL 合规说明）。
