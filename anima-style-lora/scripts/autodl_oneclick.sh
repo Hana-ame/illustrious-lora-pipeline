@@ -12,7 +12,7 @@
 # present, otherwise download from hf-mirror) -> start training wrapper.
 #
 # Common overrides:
-#   EPOCHS=1 (default smoke test) / EPOCHS=10 for full run
+#   EPOCHS=10 (default: full 0-10 run with per-epoch sample archive) / EPOCHS=1 (optional smoke test)
 #   AUTO_SHUTDOWN=1 AUTO_SHUTDOWN_ON_ERROR=1
 #   AUTODL_USE_TURBO=1 (default) sources /etc/network_turbo before clone/update; 0 disables
 #   DATASET_7Z_PASSWORD=... or DATASET_7Z_PASSWORD_FILE=... (otherwise prompt securely)
@@ -202,8 +202,9 @@ if [[ "${AUTODL_SKIP_TRAIN:-0}" == "1" ]]; then
   exit 0
 fi
 
-# 3) Training + per-epoch output sync (+ optional auto shutdown), one entry point.
-EPOCHS="${EPOCHS:-1}"
+# 3) Training + per-epoch sample archive + output sync (+ optional auto shutdown), one entry point.
+# Default full run: epoch 00 baseline + epochs 01-10, each epoch archived before continuing.
+EPOCHS="${EPOCHS:-10}"
 export EPOCHS
 echo "[oneclick] starting training wrapper with EPOCHS=$EPOCHS ..."
 exec bash "$PROJECT_DIR/scripts/autodl_run_epoch_comparison.sh"

@@ -138,8 +138,8 @@ else
   "$PYTHON_BIN" scripts/verify_assets.py
 fi
 echo "[bootstrap] done (preflight OK)."
-echo "[bootstrap] next: smoke test 1 epoch first (local disk, outputs auto-synced to file storage):"
+echo "[bootstrap] next: full 0-10 run (default EPOCHS=10) generates and archives samples for every epoch:"
+echo "[bootstrap]   bash scripts/autodl_run_epoch_comparison.sh"
+echo "[bootstrap] optional 1-epoch smoke test:"
 echo "[bootstrap]   EPOCHS=1 bash scripts/autodl_run_epoch_comparison.sh"
-echo "[bootstrap] then full 10 epochs / resume:"
-echo "[bootstrap]   EPOCHS=10 bash scripts/autodl_run_epoch_comparison.sh"
 echo "[bootstrap] add AUTO_SHUTDOWN=1 to auto power off after a successful run (and AUTO_SHUTDOWN_ON_ERROR=1 on failure)."

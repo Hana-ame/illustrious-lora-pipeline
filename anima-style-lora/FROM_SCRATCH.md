@@ -48,7 +48,7 @@
 - [ ] 触发词定案：`tsukiyo_style`。
 - [ ] 评测提示词表定案：`configs/eval_prompts.txt` 全部 8 条（4 prompt × 2 seed）作为唯一全笛卡尔积提示词表；`configs/eval_weight_prompts.txt` 仅作 legacy 兼容别名（内容同步为 8 条）；若采用 `docs/eval_prompt_table_draft.md` 的 8 prompt 方案，先写入 `eval_prompts.txt` 再继续。
 - [ ] 权重扫描范围定案：默认 `0.2 0.4 0.6 0.8 1.0 1.2`（`WEIGHT_SWEEP`），参考权重 `1.0`。
-- [ ] 预算定案：10 epoch = 4350 step 训练 + 488 张评测图（每 epoch 48 张 + 基线 8 张），不再沿用旧 5 epoch 估算；**先跑 1 epoch 冒烟**，按实测 `s/it` 与单张出图耗时重新估算总时长/费用，并记录可接受最高费用（显存 OOM 时 `BLOCKS_TO_SWAP=4` 会变慢）。按量计费从开机算到关机、空转也计费；无卡模式 ¥0.1/h 不是免费。
+- [ ] 预算定案：10 epoch = 4350 step 训练 + 488 张评测图（每 epoch 48 张 + 基线 8 张），不再沿用旧 5 epoch 估算；默认 `EPOCHS=10` 完整跑并逐轮生成 0–10 样本图归档，如需先压测可显式 `EPOCHS=1` 冒烟，按实测 `s/it` 与单张出图耗时重新估算总时长/费用，并记录可接受最高费用（显存 OOM 时 `BLOCKS_TO_SWAP=4` 会变慢）。按量计费从开机算到关机、空转也计费；无卡模式 ¥0.1/h 不是免费。
 
 <a id="s2"></a>
 
@@ -157,7 +157,7 @@
 
 - [ ] 确认 AutoDL 文件存储（`/root/autodl-fs`）已有：`anima-base-v1.0.safetensors`、`qwen_3_06b_base.safetensors`、`qwen_image_vae.safetensors`、`tsukiyo_dataset_encrypted.7z`、`SHA256SUMS.txt`；**不放任何代码包/临时包**（旧 `anima_*.tar.gz` 已删除），**文件存储总占用必须 <20GB**，不要用 probe 文件试上传协议；不要把明文数据集/LUKS 密码上传。
 - [ ] 开卡：AutoDL 按量计费 → **vGPU-32GB / 3090 24GB ×1** → 镜像 **PyTorch 2.5.1 + Python 3.12 + CUDA 12.4**；数据盘保持默认 50GB 免费容量（不付费扩容）；不要共用实例跑其他任务。
-- [ ] 在实例内（JupyterLab 终端或 `screen`/`tmux`）先按 AutoDL 官方文档 `source /etc/network_turbo`，再 clone 代码到本地盘，然后只跑一个脚本（自动解密数据集、bootstrap、默认 1 epoch 冒烟）：
+- [ ] 在实例内（JupyterLab 终端或 `screen`/`tmux`）先按 AutoDL 官方文档 `source /etc/network_turbo`，再 clone 代码到本地盘，然后只跑一个脚本（自动解密数据集、bootstrap、默认 EPOCHS=10 完整跑 0–10 并在每轮生成样本/拼图后同步留档；`EPOCHS=1` 可手动冒烟）：
   ```bash
   source /etc/network_turbo
   git clone --depth 1 https://github.com/Hana-ame/illustrious-lora-pipeline.git /root/autodl-tmp/tsukiyo_run
@@ -173,16 +173,17 @@
 
 - [ ] 复核 `configs/train.env`：`MAX_TRAIN_EPOCHS=10`、`SAVE_STATE=1`、`MIXED_PRECISION=bf16`、`BLOCKS_TO_SWAP=0`；16GB 卡保持 `GRADIENT_CHECKPOINTING_SKIP_BLOCKS=0`。
   - epoch 预算参考（435 张、batch 1，1 epoch=435 step）：当前方案直接跑 10 epoch（4350 step），每轮保留 checkpoint，可在 1–10 中回退选最优；画风 LoRA 常见 3–8 epoch，若 10 epoch 过拟合就选更早 epoch 或降低权重。Anima 官方示例为 `max_train_epochs=10`。
-- [ ] **先跑 1 epoch 冒烟（不要直接上 10 epoch）**；必须用 AutoDL 入口（oneclick 默认 EPOCHS=1；拒绝非本地盘、自动同步 outputs 回文件存储）：
+- [ ] （可选）先跑 `EPOCHS=1` 冒烟（默认是完整 10；只有显式设置才只跑 1 epoch）；必须用 AutoDL 入口（拒绝非本地盘、自动同步 outputs 回文件存储）：
   ```bash
   # 在 screen/tmux 或 JupyterLab 终端里
-  bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
+  EPOCHS=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
   ```
-  脚本会：解密数据（若未解）→ bootstrap/预检 → epoch00 基线 → 训练 epoch 1 → 生成该 epoch 48 张全组合图 → 拼图/完整性检测 → 每个 epoch 与结束时把 `outputs/` 镜像到 `/root/autodl-fs/tsukiyo_outputs/`。另开终端 `tail -f outputs/samples/pipeline.log`，记录实际 `s/it`、单张出图耗时和显存峰值。
-- [ ] 冒烟通过后再跑/续跑到 10 epoch（已完成 epoch 1 自动跳过并从 state 续跑 epoch 2…；`AUTO_SHUTDOWN=1` 成功后自动 `/usr/bin/shutdown`，失败自动关机需另加 `AUTO_SHUTDOWN_ON_ERROR=1`）：
+  记录实际 `s/it`、单张出图耗时和显存峰值；另开终端 `tail -f outputs/samples/pipeline.log`。
+- [ ] 完整跑 0–10 并逐轮画图留档（默认 EPOCHS=10；已完成 epoch 自动跳过并从 state 续跑；`AUTO_SHUTDOWN=1` 成功后自动 `/usr/bin/shutdown`，失败自动关机需另加 `AUTO_SHUTDOWN_ON_ERROR=1`）：
   ```bash
   EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
   ```
+  脚本会：解密数据（若未解）→ bootstrap/预检 → epoch 00 基线 8 张并同步 → 每轮训练 epoch e 完成后生成该轮 48 张全组合图 → 立即重建该轮 `epoch_XX_weight_sweep.jpg` 并同步到 `/root/autodl-fs/tsukiyo_outputs/` 留档，再进下一轮 → 最后重建跨 epoch 拼图和 488 格完整性报告。
   - 每个 epoch 结束都会产出编号文件：`outputs/tsukiyo_style_lora/tsukiyo_style_anima_v1-000001.safetensors` 到 `...-000010.safetensors`（`SNAPSHOT_EPOCH_CKPT=1` 把每轮最终的无编号 `<output_name>.safetensors` 复制成编号文件；之前 epoch 的编号文件不会被删除）。
   - 每 epoch 评测图为 `outputs/samples/epoch_XX/weights/w_0.20 → w_1.20/`，每个权重目录 8 张（`configs/eval_prompts.txt` 的 4 prompt × 2 seed），共 48 张/epoch；基线 `epoch_00_baseline/` 8 张，10 epoch 总计 `8 + 10×48 = 488` 张。
   - 同步失败会报错并停止（本地盘无冗余，不能静默继续）；如需指定其它备份位置用 `AUTODL_SYNC_DEST=/root/autodl-fs/你的目录`，不建议关闭 `AUTODL_SYNC_AFTER_EPOCH`。
@@ -191,7 +192,7 @@
   - 训练中断的当前 epoch：`epoch 1` 从头重跑（同时清掉旧 `*-state.prev`）；`epoch >=2` 校验 state 目录的 `train_state.json` 的 `current_epoch == e-1` 且 `model.safetensors`/`optimizer.bin`/`scheduler.bin`/`random_states_0.pkl` 齐全未截断后 `--resume` 续训；若 state 写入中断/损坏，从 `*-state.prev` 原子恢复并重试当前 epoch；备份 state 时也先复制到临时目录校验通过再原子替换，不会覆盖已经有效的备份；
   - 训练完成且 state 已推进到 epoch e，但编号快照缺失：从无编号 `<output_name>.safetensors`（校验 `ss_epoch == e`）原子补回；若只有无编号 checkpoint 而 state 未到 e（保存中途中断的边界），则从 `*-state.prev` 恢复并重训该 epoch，不会误跳过；
   - 基线/权重样本目录：8 个 seed 齐全且每张图都能完整解码、尺寸 832×1216 才跳过；缺图/截断/尺寸不符/重复目录先清空再重生成，避免重复 seed 文件；
-  - 末尾自动重建 `epoch_XX_weight_sweep.jpg`、`epoch_00-10_compare.jpg` 与 488 格 `cartesian_report.json`（拼图失败直接报错退出）；
+  - 每个 epoch 的 48 张样本与 `epoch_XX_weight_sweep.jpg` 生成后立即同步，不等到最后；末尾再重建全量拼图 `epoch_00-10_compare.jpg` 与 488 格 `cartesian_report.json`（拼图失败直接报错退出）；
   - 并发运行由 `outputs/.run_epoch_comparison.lock` 阻止（子进程不继承锁 fd）；锁冲突使用专用退出码 75，wrapper 不会把它误当训练失败去同步/自动关机；现场日志写入 `outputs/samples/pipeline.log`（带时间戳，显示逐 epoch 停在哪一步）；逐 epoch 续训仅支持 `LR_SCHEDULER=constant`，其它调度器会直接拒绝运行。
 - [ ] 如需手动单 epoch / 续训：
   ```bash
@@ -279,7 +280,7 @@
 - [ ] `caption_dropout_rate` 已从 `dataset.toml` 移除（与 `--cache_text_encoder_outputs` 冲突，`verify_assets.py` 预检拦截 >0）；`cache_text_encoder_outputs` 与 `shuffle_caption` 等互斥，保持 `shuffle_caption=false`。
 - [ ] AutoDL：不要在 `/root/autodl-fs`（网络盘、20GB 免费）或 30GB 系统盘解压/训练；仓库/工作目录放 `/root/autodl-tmp/tsukiyo_run`，`autodl_oneclick.sh` / `cloud_bootstrap.sh` / `autodl_run_epoch_comparison.sh` 会强制检查。`HF_HOME`/`TMPDIR` 指到 `/root/autodl-tmp/cache`。
 - [ ] AutoDL：按量计费从开机到关机（空转也计费）；无卡模式 ¥0.1/h 不是免费；普通容器连续关机 15 天释放并清空数据；训练完“关机”不“释放”；用 `autodl_oneclick.sh` / `autodl_run_epoch_comparison.sh` 每 epoch 同步输出，全量成功后可用 `AUTO_SHUTDOWN=1` 自动 `/usr/bin/shutdown`。
-- [ ] 代码不再打包上传：直接 `git clone https://github.com/Hana-ame/illustrious-lora-pipeline.git /root/autodl-tmp/tsukiyo_run`；开机后只跑 `bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh`（默认 1 epoch 冒烟；`EPOCHS=10 AUTO_SHUTDOWN=1` 跑完整）。`cloud_bootstrap.sh` 会优先把文件存储里的核心模型复制到本地盘并校验，缺失才走 hf-mirror 下载。
+- [ ] 代码不再打包上传：直接 `git clone https://github.com/Hana-ame/illustrious-lora-pipeline.git /root/autodl-tmp/tsukiyo_run`；开机后只跑 `bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh`（默认 EPOCHS=10 完整跑 0–10 并逐轮画图/拼图/同步留档；`EPOCHS=1` 可手动冒烟；`AUTO_SHUTDOWN=1` 成功后自动关机）。`cloud_bootstrap.sh` 会优先把文件存储里的核心模型复制到本地盘并校验，缺失才走 hf-mirror 下载。
 - [ ] `run_epoch_comparison.sh`（及 AutoDL wrapper）会逐 epoch 停训续训，日志/state 不要删；中断后直接重跑同一 wrapper 命令即可续跑（详见第 5 节），不要删除 `*-state` / `*-state.prev`；进度看 `outputs/samples/pipeline.log`。
 - [ ] 文件名必须保留 `<timeflag>_<seed>.png` 格式，否则笛卡尔积检测器会报 `unparsed`。
 - [ ] 数据集和模型文件不进 git（`upload_staging/` 也不要提交）；代码改动前先在 `messages/` 写声明。

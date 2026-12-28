@@ -319,6 +319,8 @@ for line in Path(prompts).read_text(encoding="utf-8").splitlines():
         self.assertTrue((self.proj / "outputs/lora/mock_lora-000001.safetensors").is_file())
         self.assertTrue((self.proj / "outputs/lora/mock_lora-000002.safetensors").is_file())
         self.assertTrue((sr / "epoch_00-02_compare.jpg").is_file())
+        self.assertTrue((sr / "epoch_01" / "epoch_01_weight_sweep.jpg").is_file())
+        self.assertTrue((sr / "epoch_02" / "epoch_02_weight_sweep.jpg").is_file())
 
         # Delete one sample and one baseline image: resume must not retrain but must repair them.
         (sr / "epoch_02" / "weights" / "w_0.20" / "mock_1102.png").unlink()
@@ -429,6 +431,34 @@ for line in Path(prompts).read_text(encoding="utf-8").splitlines():
         self.assertEqual(r.returncode, 2)
         self.assertEqual(len(self.train_calls()), 0)
         self.assertIn("LR_SCHEDULER=constant", (self.samples_root() / "pipeline.log").read_text())
+
+    def test_baseline_and_each_epoch_sheet_archived_before_next_epoch(self):
+        sync_calls = self.proj / "sync_calls.txt"
+        sync_stub = self.proj / "scripts" / "autodl_sync_outputs.sh"
+        sync_stub.write_text(
+            '#!/usr/bin/env bash\n'
+            'set -euo pipefail\n'
+            'ROOT="$(cd "$(dirname "$0")/.." && pwd)"\n'
+            'S="$ROOT/outputs/samples"\n'
+            'markers=""\n'
+            '[[ -d "$S/epoch_00_baseline" ]] && markers="${markers}baseline "\n'
+            '[[ -f "$S/epoch_01/epoch_01_weight_sweep.jpg" ]] && markers="${markers}epoch01_sheet "\n'
+            '[[ -f "$S/epoch_02/epoch_02_weight_sweep.jpg" ]] && markers="${markers}epoch02_sheet "\n'
+            'echo "SYNC ${markers:-empty}" >> "$ROOT/sync_calls.txt"\n',
+            encoding="utf-8",
+        )
+        sync_stub.chmod(0o755)
+        r = self.run_orchestrator(EPOCHS="2", AUTODL_SYNC_AFTER_EPOCH="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(
+            sync_calls.read_text(encoding="utf-8").splitlines(),
+            [
+                "SYNC baseline ",
+                "SYNC baseline epoch01_sheet ",
+                "SYNC baseline epoch01_sheet epoch02_sheet ",
+                "SYNC baseline epoch01_sheet epoch02_sheet ",
+            ],
+        )
 
 
 class WrapperSignalTests(unittest.TestCase):

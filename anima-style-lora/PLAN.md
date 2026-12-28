@@ -6,7 +6,7 @@
 # 0. 筹备阶段（2026-12-28 更新）
 
 - 调查了三家候选模型：Nova Anime XL IL v19.0 / WAI-Illustrious-SDXL v17.0 / Anima 2B；后定案单独走 Anima 2B 路线。
-- 调查了 LoRA 训练 cost：旧的 5 epoch 估算已过时；当前方案是 10 epoch，4350 step 训练 + 488 张评测图（8 基线 + 10×48），必须先 1 epoch 冒烟实测，按真实 s/it 和出图耗时重算，不要用旧 3–5 元估算。
+- 调查了 LoRA 训练 cost：旧的 5 epoch 估算已过时；当前方案是 10 epoch，4350 step 训练 + 488 张评测图（8 基线 + 10×48），默认单脚本 `EPOCHS=10` 完整跑并逐轮归档；如需先压测可显式 `EPOCHS=1` 冒烟，按真实 s/it 和出图耗时重算，不要用旧 3–5 元估算。
 - 调查了各家显卡价格；AutoDL 选 vGPU-32GB（魔改 4080/4080S 32GB，单实例独占 GPU，不是共享切分；约 ¥1.66/时，以控制台实时价为准）。
 - 让 AI 写了流程：已产出 README.md / FROM_SCRATCH.md / docs/autodl_deployment.md，并按 AutoDL 官方全量帮助文档（93 页，2026-12-28）做适配（commit 8dd3122，已推 main）。
 
@@ -41,7 +41,7 @@
 - AutoDL：SSH 公钥已配置；实例选 vGPU-32GB；镜像 PyTorch 2.5.1 / Python 3.12 / CUDA 12.4。
 - 存储布局：仓库/训练工作目录在本地盘 `/root/autodl-tmp/tsukiyo_run`（其内 `anima-style-lora/` 为项目目录）；模型、解压后的数据集、输出都放本地盘；HF_HOME/TMPDIR 指到 `/root/autodl-tmp/cache`；文件存储 `/root/autodl-fs` 只放模型、加密数据包和输出备份（总占用 <20GB）。
 - 镜像调整好之后预定保存：保存镜像只保存系统盘，不保存数据盘；本流程不依赖保存镜像，环境由脚本重建。
-- 代码适配：`scripts/autodl_oneclick.sh`（clone/定位仓库 → 解密数据集到本地盘 → bootstrap → 训练 wrapper，默认 1 epoch 冒烟）、`scripts/autodl_env.sh`（本地盘守卫/缓存/磁盘余量）、`scripts/autodl_run_epoch_comparison.sh`（每 epoch 同步+可选自动关机）、`scripts/autodl_sync_outputs.sh`、`scripts/cloud_bootstrap.sh`（先预检失败即停、固定 sd-scripts commit、优先从文件存储复制核心模型并校验、缺则 hf-mirror 下载、默认跳过 WAI）、`docs/autodl_deployment.md`。
+- 代码适配：`scripts/autodl_oneclick.sh`（clone/定位仓库 → 解密数据集到本地盘 → bootstrap → 训练 wrapper，默认 EPOCHS=10 完整 0–10 并逐轮留图归档；`EPOCHS=1` 可手动冒烟）、`scripts/autodl_env.sh`（本地盘守卫/缓存/磁盘余量）、`scripts/autodl_run_epoch_comparison.sh`（每 epoch 同步+可选自动关机）、`scripts/autodl_sync_outputs.sh`、`scripts/cloud_bootstrap.sh`（先预检失败即停、固定 sd-scripts commit、优先从文件存储复制核心模型并校验、缺则 hf-mirror 下载、默认跳过 WAI）、`docs/autodl_deployment.md`。
 - 本地验证：7 个 shell 脚本 bash -n 通过；WSL 功能测试 ALL_FUNCTIONAL_TESTS_OK；verify_assets.py --dataset-only 通过（435/435 images、435/435 captions）。
 
 # 4. 上机
@@ -54,25 +54,25 @@
   git clone --depth 1 https://github.com/Hana-ame/illustrious-lora-pipeline.git /root/autodl-tmp/tsukiyo_run
   bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
   ```
-  `autodl_oneclick.sh` 会自动：clone/update 前 source `/etc/network_turbo`（GitHub 操作完成后 unset 代理）→ 定位/确认本地盘 → 从 `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` 解密解压 435 图 + 435 字幕到本地盘（已存在跳过；密码交互式隐藏输入）→ `cloud_bootstrap.sh`（空间/PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts + 依赖，其中 setup_sd_scripts 的 GitHub fetch/clone 前也会自动加载代理 → 优先从文件存储复制核心三模型到本地盘并校验，缺则 hf-mirror 下载 → 全量预检失败即停）→ 默认 `EPOCHS=1` 进入 `autodl_run_epoch_comparison.sh` 冒烟训练。
+  `autodl_oneclick.sh` 会自动：clone/update 前 source `/etc/network_turbo`（GitHub 操作完成后 unset 代理）→ 定位/确认本地盘 → 从 `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` 解密解压 435 图 + 435 字幕到本地盘（已存在跳过；密码交互式隐藏输入）→ `cloud_bootstrap.sh`（空间/PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts + 依赖，其中 setup_sd_scripts 的 GitHub fetch/clone 前也会自动加载代理 → 优先从文件存储复制核心三模型到本地盘并校验，缺则 hf-mirror 下载 → 全量预检失败即停）→ 默认 `EPOCHS=10` 进入 `autodl_run_epoch_comparison.sh` 完整训练；epoch 00 基线 + 每轮 48 张样本 + 该轮 `epoch_XX_weight_sweep.jpg` 生成后立即同步文件存储留档，再进下一轮。
 - [ ] 另开终端跑 `nvidia-smi` 与 `python -c "import torch; print(torch.__version__, torch.cuda.is_available())"` 确认 GPU 可见。
 - 现状：TODO，尚未在 GPU 上实跑。
 
 # 5. 训练 / 出图
 
-- [ ] 先跑 1 epoch 冒烟（oneclick 默认就是 1 epoch；不要直接上 10 epoch）：
+- [ ] （可选）先跑 `EPOCHS=1` 冒烟（只有显式设置才只跑 1 epoch；默认是完整 10）：
   ```bash
-  bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
+  EPOCHS=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
   ```
-  记录实际 s/it、单张出图耗时、显存峰值；另开终端 `tail -f outputs/samples/pipeline.log`；OOM 时用 `BLOCKS_TO_SWAP=4` 重试。
-- [ ] 冒烟通过后再跑同一脚本续满 10 epoch（已完成 epoch 自动跳过，从 state 续跑，支持断点续跑）：
+  记录实际 `s/it`、出图耗时、显存峰值；成功后再正常续跑。
+- [ ] 完整跑 0–10 并留档（默认 EPOCHS=10；每轮均生成 48 张样本 + `epoch_XX_weight_sweep.jpg` + 同步到 `/root/autodl-fs/tsukiyo_outputs/`；已完成 epoch 自动跳过，从 state 续跑；成功后自动关机）：
   ```bash
   EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
   ```
   `AUTO_SHUTDOWN=1` 全部成功后自动 `/usr/bin/shutdown`；失败时也自动关机需加 `AUTO_SHUTDOWN_ON_ERROR=1`。
-- 每 epoch 结束自动把 outputs/ 同步到 `/root/autodl-fs/tsukiyo_outputs/`（同步失败会停止；不删目标已有文件）。
+- epoch 00 基线生成后、以及每 epoch 的 48 张样本与本轮拼图生成后都自动同步 `/root/autodl-fs/tsukiyo_outputs/`（同步失败会停止；不删目标已有文件）。
 - 笛卡尔积验收：epoch 00 基线 8 张 + epoch 1–10 × weight(0.2/0.4/0.6/0.8/1.0/1.2) × 8 prompt/seed = 8 + 480 = 488 张；输出 `outputs/samples/epoch_XX_weight_sweep.jpg`、`epoch_00-10_compare.jpg` 与 `cartesian_report.json`。
-- 现状：TODO，尚未实跑（速度/费用以 1 epoch 实测为准）。
+- 现状：TODO，尚未实跑（速度/费用以实测为准，可选 `EPOCHS=1` 先测）。
 
 # 6. 收尾
 

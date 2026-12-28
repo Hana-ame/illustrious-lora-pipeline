@@ -58,15 +58,21 @@ bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
 1. 确认在 `/root/autodl-tmp` 本地盘；定位仓库（若从仓库外运行会自行 clone 到 `/root/autodl-tmp/tsukiyo_run`，clone 前自动 source `/etc/network_turbo`）。
 2. 若 `data/01_dataset` 不足 435 图 + 435 字幕：从 `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` 解密解压到本地盘项目目录（交互式隐藏输入密码；也支持 `DATASET_7Z_PASSWORD_FILE` / `DATASET_7Z_PASSWORD`）；若缺 `7z` 自动 `apt-get install p7zip-full`。已存在时跳过，不会重复解压。
 3. 调 `scripts/cloud_bootstrap.sh`：本地盘/空间检查 → PyTorch≥2.5/CUDA → dataset-only 预检 → 固定 commit sd-scripts 与依赖 → **优先从 `/root/autodl-fs` 复制核心三模型到本地盘并校验大小+SHA256，缺失或损坏再回退 `hf-mirror.com` 下载** → 全量预检失败即停。
-4. 默认 `EPOCHS=1` 先跑 1 epoch 冒烟（baseline 8 张 → 训练 epoch 1 → 权重扫描 48 张 → 拼图/完整性检测 → 每 epoch 输出同步回 `/root/autodl-fs/tsukiyo_outputs/`）。
+4. 默认 `EPOCHS=10` 跑完整 epoch 00–10：`epoch_00_baseline` 8 张生成后立即同步；每轮训练完成后生成该 epoch 48 张权重扫描图，立即拼出 `epoch_XX_weight_sweep.jpg` 并同步回 `/root/autodl-fs/tsukiyo_outputs/`，再进下一轮；全部结束检查 488 格并生成跨 epoch 拼图。`EPOCHS=1` 仅作可选冒烟。
 
-冒烟通过后，再跑同一脚本续满 10 epoch（已完成 epoch 自动跳过，从 state 续跑；成功后自动关机）：
+完整 0–10 并逐轮留档（默认就是 10 epoch；`AUTO_SHUTDOWN=1` 全部成功后自动关机）：
 
 ```bash
 EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
 ```
 
-> 冒烟阶段不建议加 `AUTO_SHUTDOWN_ON_ERROR=1`（失败时保留现场方便排查）；确认稳定后再按需加。脚本内的模型/数据初始化都可重复执行且会跳过已完成项。
+如需先验证 1 epoch（显式冒烟，只生成 epoch 00 + epoch 01 图）：
+
+```bash
+EPOCHS=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
+```
+
+> 冒烟阶段不建议加 `AUTO_SHUTDOWN_ON_ERROR=1`（失败时保留现场方便排查）；确认稳定后再按需加。完整跑时即使失败/中断，wrapper 也会同步已完成的 epoch 输出。脚本内的模型/数据初始化都可重复执行且会跳过已完成项。
 
 ## 分步等价命令（排查时用）
 
@@ -74,30 +80,26 @@ EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scr
 cd /root/autodl-tmp/tsukiyo_run/anima-style-lora
 # 仅解数据 + 装环境/模型/预检，不开训练：
 AUTODL_SKIP_TRAIN=1 bash scripts/autodl_oneclick.sh
-# 只跑训练 wrapper：
-EPOCHS=1 bash scripts/autodl_run_epoch_comparison.sh
+# 只跑训练 wrapper（默认 EPOCHS=10 完整 0–10；可选冒烟用 EPOCHS=1）：
+bash scripts/autodl_run_epoch_comparison.sh
 ```
 
 `cloud_bootstrap.sh` 单独运行时默认跳过可选 `WAI-ANIMA1`（4.2GB，仅对照用）；需要时 `INCLUDE_WAI=1 bash scripts/cloud_bootstrap.sh`（文件存储没有该文件时会从 hf-mirror 下载）。
 
-## 先 1 epoch 试跑（不要直接上 10 epoch）
+## 完整 0–10 画图留档（默认可一键跑完）
 
-- [ ] 开 `screen` 或 `tmux`，再跑 1 epoch 冒烟；日志实时看 `outputs/samples/pipeline.log`：
+- [ ] 开 `screen` 或 `tmux`，直接跑默认完整 10 epoch（每轮 48 张 + epoch_00 基线 8 张，逐轮生成/拼图/同步；日志实时看 `outputs/samples/pipeline.log`）：
   ```bash
   screen -S tsukiyo
   bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
   ```
-- [ ] 另开终端看进度、`nvidia-smi -l 1` 看 GPU 利用率；记录实际 `s/it`、单张出图耗时、显存峰值，估算跑满 10 epoch 的总费用。
-- [ ] OOM 时在命令前加 `BLOCKS_TO_SWAP=4` 重试（会变慢）；不要盲目加卡/扩容。
-- [ ] 若 1 epoch 失败：看 `outputs/samples/pipeline.log`；即使失败，wrapper 也会尝试把已有输出同步回文件存储后退出，随后手动关机（`/usr/bin/shutdown`）。
+- [ ] （可选）先加 `EPOCHS=1` 只跑 1 epoch 冒烟，记录实际 `s/it`、单张出图耗时、显存峰值，估算 10 epoch 总费用；冒烟后再跑默认 10 epoch 会跳过已完成 epoch 并从 state 续跑。
+- [ ] 另开终端看 `nvidia-smi -l 1` 与 `tail -f outputs/samples/pipeline.log`；OOM 时在命令前加 `BLOCKS_TO_SWAP=4` 重试（会变慢）；不要盲目加卡/扩容。
+- [ ] 若中途失败：看 `outputs/samples/pipeline.log`；即使失败，wrapper 也会尝试把已有输出同步回文件存储后退出，随后手动关机（`/usr/bin/shutdown`）。
 
-## 确认可跑后再上 10 epoch（或从 epoch 1 续跑）
+## 完整跑完自动关机（推荐）
 
-- [ ] 同一条命令把 `EPOCHS=10`（已完成的 epoch 1 会自动跳过，从 state 续跑 epoch 2…）：
-  ```bash
-  EPOCHS=10 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
-  ```
-- [ ] 跑完自动关机（推荐，防止忘记关机空转）；失败时也自动关机则另加 `AUTO_SHUTDOWN_ON_ERROR=1`：
+- [ ] 默认已是 `EPOCHS=10`；`AUTO_SHUTDOWN=1` 全部成功后自动关机：
   ```bash
   EPOCHS=10 AUTO_SHUTDOWN=1 bash /root/autodl-tmp/tsukiyo_run/anima-style-lora/scripts/autodl_oneclick.sh
   ```
@@ -111,7 +113,7 @@ EPOCHS=1 bash scripts/autodl_run_epoch_comparison.sh
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `EPOCHS` | `1`（oneclick）/ `10`（wrapper 直跑） | 冒烟用 `1`；完整用 `10`；续跑保持 `10` 自动跳过已完成 epoch |
+| `EPOCHS` | `10`（oneclick 与 wrapper 默认） | 默认完整跑 epoch 00–10，逐轮生成 48 张样本 + `epoch_XX_weight_sweep.jpg` 并同步归档；`EPOCHS=1` 仅用于可选冒烟；续跑保持 10 自动跳过已完成 epoch |
 | `AUTODL_USE_TURBO` | `1` | 在 GitHub clone/update、sd-scripts fetch/clone 前 source `/etc/network_turbo`，完成后 unset 代理；`0` 关闭 |
 | `DATASET_7Z_PASSWORD` / `DATASET_7Z_PASSWORD_FILE` | 空（交互式隐藏输入） | 数据集 7z 密码；不要写进仓库/云端/日志 |
 | `AUTODL_DATASET_ARCHIVE` | `/root/autodl-fs/tsukiyo_dataset_encrypted.7z` | 数据集加密包路径 |
@@ -119,7 +121,7 @@ EPOCHS=1 bash scripts/autodl_run_epoch_comparison.sh
 | `AUTODL_REPO_DIR` | `/root/autodl-tmp/tsukiyo_run` | 仓库克隆/运行目录（须在本地盘） |
 | `AUTODL_UPDATE_REPO` | `0` | `1` = 启动前 `git pull --ff-only` 更新代码 |
 | `AUTODL_SKIP_TRAIN` | `0` | `1` = 只做数据解密 + bootstrap，不进入训练 |
-| `AUTODL_SYNC_AFTER_EPOCH` | `1`（wrapper 内） | 每个 epoch 及结束时同步到文件存储；核心 `run_epoch_comparison.sh` 默认 0 |
+| `AUTODL_SYNC_AFTER_EPOCH` | `1`（wrapper 内） | epoch 00 基线生成后、每个 epoch 的样本+拼图生成后及结束时同步到文件存储；核心 `run_epoch_comparison.sh` 默认 0 |
 | `AUTODL_SYNC_DEST` | `/root/autodl-fs/tsukiyo_outputs` | 输出备份目录 |
 | `AUTODL_MIN_FREE_GB` | `8`（训练 wrapper）/ `12`（bootstrap） | 本地盘最低剩余空间，低于则拒绝启动 |
 | `AUTO_SHUTDOWN` | `0` | `1` = 全部成功后 `/usr/bin/shutdown` |

@@ -9,7 +9,7 @@
 # Outputs:
 #   outputs/samples/epoch_00_baseline/             (8 images, no LoRA)
 #   outputs/samples/epoch_01/weights/w_0.20/ ... w_1.20/  (8 images per weight, 48 per epoch)
-#   outputs/samples/epoch_01/epoch_01_weight_sweep.jpg
+#   outputs/samples/epoch_01/epoch_01_weight_sweep.jpg (rebuilt after every epoch before sync)
 #   outputs/samples/epoch_00-10_compare.jpg
 #   outputs/samples/cartesian_report.json (full epoch x weight x prompt/seed audit)
 #   outputs/samples/pipeline.log (timestamped resume log)
@@ -151,6 +151,8 @@ if [[ "${SKIP_BASELINE:-0}" != "1" ]]; then
       exit 8
     fi
   fi
+  log "[samples] epoch 00 baseline ready: archiving baseline before training"
+  autodl_sync_back
 fi
 
 for e in $(seq 1 "$EPOCHS"); do
@@ -244,8 +246,13 @@ for e in $(seq 1 "$EPOCHS"); do
 
   log "[samples] epoch $e: ensuring full Cartesian grid (6 weights x 8 prompt/seed)"
   WEIGHT_SWEEP_SKIP_EXISTING=1 bash "$PROJECT_DIR/scripts/generate_weight_sweep.sh" "$epoch_dir/weights" "$ckpt" 9>&-
+  log "[samples] epoch $e: rebuilding per-epoch weight-sweep contact sheet before archiving"
+  if ! "$PYTHON_BIN" "$PROJECT_DIR/scripts/make_weight_grid.py" "$SAMPLES_ROOT" 9>&-; then
+    log "[orchestrate] ERROR: make_weight_grid failed for epoch $e"
+    exit 11
+  fi
   sync || true
-  log "[samples] epoch $e: grid complete"
+  log "[samples] epoch $e: grid and epoch_$(printf '%02d' "$e")_weight_sweep.jpg complete"
   autodl_sync_back
 done
 
