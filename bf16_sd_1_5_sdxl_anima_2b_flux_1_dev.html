@@ -1,0 +1,1820 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BF16 显卡四项基准横评：SD 1.5 / SDXL / Anima 2B / Flux.1 Dev</title>
+  <style>
+    /* ============================================================
+       设计系统：Swiss Grid 现代技术评测报告风格
+       ============================================================ */
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-subtle: #f1f5f9;
+      --surface-hover: #e2e8f0;
+      --text: #0f172a;
+      --text-secondary: #334155;
+      --text-muted: #64748b;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+
+      /* 靛蓝主色（重点用于 Anima 2B 强调） */
+      --indigo: #4f46e5;
+      --indigo-soft: #eef2ff;
+      --indigo-border: #c7d2fe;
+
+      /* 状态色 */
+      --emerald: #059669;
+      --emerald-soft: #ecfdf5;
+      --emerald-border: #a7f3d0;
+
+      --sky: #0284c7;
+      --sky-soft: #f0f9ff;
+      --sky-border: #bae6fd;
+
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --amber-border: #fde68a;
+
+      --rose: #e11d48;
+      --rose-soft: #fff1f2;
+      --rose-border: #fecdd3;
+
+      --slate-soft: #f1f5f9;
+      --slate-border: #cbd5e1;
+
+      --radius: 14px;
+      --radius-sm: 8px;
+      --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-sm: 0 4px 12px -4px rgba(15, 23, 42, 0.07);
+      --font-sans: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    [data-theme="dark"] {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-subtle: #1e293b;
+      --surface-hover: #273549;
+      --text: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --border: #1f2937;
+      --border-strong: #334155;
+
+      --indigo: #818cf8;
+      --indigo-soft: rgba(99, 102, 241, 0.14);
+      --indigo-border: rgba(129, 140, 248, 0.38);
+
+      --emerald: #34d399;
+      --emerald-soft: rgba(16, 185, 129, 0.14);
+      --emerald-border: rgba(52, 211, 153, 0.36);
+
+      --sky: #38bdf8;
+      --sky-soft: rgba(14, 165, 233, 0.14);
+      --sky-border: rgba(56, 189, 248, 0.36);
+
+      --amber: #fbbf24;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --amber-border: rgba(251, 191, 36, 0.36);
+
+      --rose: #fb7185;
+      --rose-soft: rgba(244, 63, 94, 0.16);
+      --rose-border: rgba(251, 113, 133, 0.4);
+
+      --slate-soft: rgba(148, 163, 184, 0.14);
+      --slate-border: rgba(148, 163, 184, 0.28);
+
+      --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-sm: 0 6px 18px -6px rgba(0, 0, 0, 0.5);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      background: var(--surface-subtle);
+      padding: 1px 5px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+    }
+
+    .wrap {
+      width: 100%;
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 24px 18px 64px;
+    }
+
+    /* ============================================================
+       顶部标题栏与锚点导航
+       ============================================================ */
+    .report-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    .report-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--indigo);
+      margin-bottom: 6px;
+    }
+    .report-header h1 {
+      margin: 0 0 8px;
+      font-size: clamp(1.35rem, 2.3vw, 1.85rem);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      line-height: 1.25;
+    }
+    .report-subtitle {
+      margin: 0;
+      color: var(--text-secondary);
+      font-size: 0.92rem;
+      max-width: 820px;
+    }
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.14s ease;
+      box-shadow: var(--shadow-xs);
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--surface-subtle); }
+    .btn.primary {
+      background: var(--indigo);
+      border-color: var(--indigo);
+      color: #ffffff;
+    }
+    .btn.primary:hover { filter: brightness(1.06); }
+    .btn.sm { padding: 5px 10px; font-size: 12px; }
+
+    /* 快速导航条 */
+    .quick-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 8px 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      margin-bottom: 14px;
+      box-shadow: var(--shadow-xs);
+    }
+    .quick-nav a {
+      text-decoration: none;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 7px;
+      transition: all 0.14s ease;
+    }
+    .quick-nav a:hover {
+      background: var(--indigo-soft);
+      color: var(--indigo);
+    }
+
+    /* ============================================================
+       全局常驻控制栏
+       ============================================================ */
+    .control-bar {
+      position: sticky;
+      top: 10px;
+      z-index: 40;
+      background: color-mix(in srgb, var(--surface) 94%, transparent);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      margin-bottom: 22px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .control-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+    }
+    .ctrl-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .ctrl-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .segmented {
+      display: inline-flex;
+      flex-wrap: wrap;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 2px;
+      gap: 2px;
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+      white-space: nowrap;
+    }
+    .seg-btn:hover { color: var(--text); }
+    .seg-btn.active {
+      background: var(--surface);
+      color: var(--indigo);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .input-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 3px 8px;
+      font-size: 12px;
+    }
+    .input-inline input[type="number"] {
+      width: 64px;
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 3px 6px;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--indigo);
+      background: var(--surface);
+      outline: none;
+    }
+    .input-inline select {
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      background: var(--surface);
+      outline: none;
+      cursor: pointer;
+    }
+
+    /* 开关样式 */
+    .toggle-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.14s ease;
+    }
+    .toggle-pill input {
+      accent-color: var(--indigo);
+      cursor: pointer;
+      margin: 0;
+    }
+    .toggle-pill.active {
+      background: var(--indigo-soft);
+      border-color: var(--indigo-border);
+      color: var(--indigo);
+    }
+
+    .slider-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      font-size: 12px;
+    }
+    .slider-inline input[type="range"] {
+      width: 96px;
+      accent-color: var(--indigo);
+      cursor: pointer;
+    }
+
+    /* ============================================================
+       通用模块与卡片
+       ============================================================ */
+    section.section {
+      margin-bottom: 28px;
+      scroll-margin-top: 128px;
+    }
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .section-title {
+      margin: 0;
+      font-size: 1.18rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .section-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: var(--indigo);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+    }
+    .section-desc {
+      margin: 3px 0 0;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-xs);
+      overflow: hidden;
+    }
+    .card-pad { padding: 16px 18px; }
+
+    /* ============================================================
+       模块 0：核心结论卡（4 张）
+       ============================================================ */
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    @media (max-width: 1080px) { .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 620px) { .summary-grid { grid-template-columns: 1fr; } }
+
+    .summary-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow-xs);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .summary-card.top-indigo { border-top: 3px solid var(--indigo); }
+    .summary-card.top-emerald { border-top: 3px solid var(--emerald); }
+    .summary-card.top-amber { border-top: 3px solid var(--amber); }
+    .summary-card.top-sky { border-top: 3px solid var(--sky); }
+
+    .summary-kicker {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text-muted);
+    }
+    .summary-winner {
+      font-size: 1.08rem;
+      font-weight: 800;
+      letter-spacing: -0.015em;
+    }
+    .summary-text {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+    }
+
+    /* ============================================================
+       微标签（Badges）
+       ============================================================ */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      border: 1px solid transparent;
+      white-space: nowrap;
+      line-height: 1.35;
+    }
+    .badge.indigo { background: var(--indigo-soft); color: var(--indigo); border-color: var(--indigo-border); }
+    .badge.emerald { background: var(--emerald-soft); color: var(--emerald); border-color: var(--emerald-border); }
+    .badge.sky { background: var(--sky-soft); color: var(--sky); border-color: var(--sky-border); }
+    .badge.amber { background: var(--amber-soft); color: var(--amber); border-color: var(--amber-border); }
+    .badge.rose { background: var(--rose-soft); color: var(--rose); border-color: var(--rose-border); }
+    .badge.slate { background: var(--slate-soft); color: var(--text-secondary); border-color: var(--slate-border); }
+
+    /* ============================================================
+       模块 1：双卡直接 PK 台
+       ============================================================ */
+    .pk-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 18px;
+      background: var(--surface-subtle);
+      border-bottom: 1px solid var(--border);
+    }
+    .pk-verdict {
+      margin: 14px 18px 0;
+      padding: 11px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--indigo-soft);
+      border: 1px solid var(--indigo-border);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .pk-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      padding: 14px 18px 18px;
+    }
+    @media (max-width: 1024px) { .pk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 580px) { .pk-grid { grid-template-columns: 1fr; } }
+
+    .pk-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 13px;
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .pk-item-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .pk-row {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .pk-row-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12.5px;
+    }
+    .pk-bar-track {
+      height: 7px;
+      background: var(--surface-subtle);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .pk-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+    .pk-diff {
+      margin-top: auto;
+      padding-top: 6px;
+      border-top: 1px dashed var(--border);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* ============================================================
+       参数规格卡片
+       ============================================================ */
+    .spec-box {
+      padding: 12px 16px;
+      background: var(--surface-subtle);
+      border-bottom: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    /* ============================================================
+       基准对比数据表格
+       ============================================================ */
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    table.bench {
+      width: 100%;
+      min-width: 880px;
+      border-collapse: separate;
+      border-spacing: 0;
+      table-layout: fixed;
+    }
+    table.bench th, table.bench td {
+      border-bottom: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      vertical-align: top;
+      padding: 11px 12px;
+      text-align: left;
+    }
+    table.bench tr th:last-child, table.bench tr td:last-child { border-right: none; }
+    table.bench tbody tr:last-child th, table.bench tbody tr:last-child td { border-bottom: none; }
+
+    table.bench thead th {
+      background: var(--surface-subtle);
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    table.bench thead th.gpu-col { width: 215px; }
+    table.bench tbody th.gpu-cell {
+      background: var(--surface);
+      font-weight: 600;
+    }
+    table.bench tbody tr:hover td,
+    table.bench tbody tr:hover th.gpu-cell {
+      background: color-mix(in srgb, var(--surface-subtle) 65%, var(--surface));
+    }
+
+    /* Anima 2B 主测关注列高亮 */
+    .col-anima {
+      background: color-mix(in srgb, var(--indigo-soft) 52%, var(--surface)) !important;
+      box-shadow: inset 2px 0 0 var(--indigo-border), inset -2px 0 0 var(--indigo-border);
+    }
+    thead th.col-anima {
+      background: var(--indigo-soft) !important;
+      color: var(--indigo);
+    }
+
+    .gpu-name {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .gpu-meta {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-top: 3px;
+      line-height: 1.4;
+      font-weight: 500;
+    }
+    .gpu-price {
+      margin-top: 4px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--indigo);
+    }
+
+    .cell-top {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-bottom: 6px;
+      min-height: 20px;
+    }
+    .cell-primary {
+      font-size: 14.5px;
+      font-weight: 800;
+      color: var(--text);
+      letter-spacing: -0.015em;
+      line-height: 1.3;
+    }
+    .cell-cost {
+      font-weight: 700;
+      color: var(--text-secondary);
+      margin-left: 4px;
+      font-size: 13px;
+    }
+    .cell-rel {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+    .cell-bar-track {
+      height: 5px;
+      background: var(--surface-subtle);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 7px;
+    }
+    .cell-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--indigo);
+      transition: width 0.25s ease;
+    }
+    .cell-bar-fill.fast { background: var(--sky); }
+    .cell-bar-fill.cheap { background: var(--emerald); }
+    .cell-bar-fill.warn { background: var(--amber); }
+
+    .cell-na {
+      color: var(--rose);
+      font-weight: 700;
+      font-size: 13px;
+      margin-top: 4px;
+    }
+
+    /* 推荐参数对照表 */
+    table.params-table {
+      width: 100%;
+      min-width: 820px;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    table.params-table th, table.params-table td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      vertical-align: top;
+      text-align: left;
+    }
+    table.params-table tr th:last-child, table.params-table tr td:last-child { border-right: none; }
+    table.params-table tbody tr:last-child td, table.params-table tbody tr:last-child th { border-bottom: none; }
+    table.params-table thead th {
+      background: var(--surface-subtle);
+      font-weight: 700;
+    }
+    table.params-table tbody th {
+      width: 145px;
+      background: var(--surface-subtle);
+      color: var(--text-secondary);
+      font-weight: 700;
+    }
+
+    /* ============================================================
+       SVG 图表容器
+       ============================================================ */
+    .chart-card-head {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .chart-body {
+      padding: 14px 16px 16px;
+      overflow-x: auto;
+    }
+    svg.chart {
+      width: 100%;
+      min-width: 640px;
+      height: auto;
+      display: block;
+    }
+
+    /* Toast 提示 */
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      z-index: 9999;
+      background: var(--text);
+      color: var(--surface);
+      padding: 10px 15px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: var(--shadow-sm);
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: all 0.2s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    /* 页脚 */
+    footer.report-footer {
+      margin-top: 32px;
+      padding: 18px 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.65;
+    }
+    footer.report-footer h4 {
+      margin: 0 0 6px;
+      font-size: 13px;
+      color: var(--text);
+    }
+    footer.report-footer ul {
+      margin: 0;
+      padding-left: 18px;
+    }
+
+    /* ============================================================
+       打印友好样式
+       ============================================================ */
+    @media print {
+      body { background: #ffffff !important; color: #000000 !important; font-size: 11px; }
+      .wrap { max-width: 100%; padding: 0; }
+      .header-actions, .quick-nav, .control-bar, .btn { display: none !important; }
+      .card, .summary-card, .report-footer { box-shadow: none !important; break-inside: avoid; }
+      section.section { margin-bottom: 16px; }
+      table.bench, table.params-table { min-width: 0; font-size: 10.5px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <!-- 顶部标题栏 -->
+    <header class="report-header">
+      <div>
+        <div class="report-kicker">HARDWARE BENCHMARK REPORT · PURE BF16 PRECISION</div>
+        <h1>BF16 显卡四项基准横评：SD 1.5 / SDXL / Anima 2B / Flux.1 Dev</h1>
+        <p class="report-subtitle">
+          以 <strong>1 个 Epoch</strong>、<strong>推荐 LoRA 完整训练</strong>、<strong>单张生图</strong>、<strong>批量生图</strong> 四项标准工况，横向对比 7 款主力显卡在纯 BF16 下的耗时与 AutoDL 实时算力成本。
+        </p>
+      </div>
+      <div class="header-actions">
+        <button class="btn" id="btnPrint" title="打印或另存为 PDF">🖨 打印 / PDF</button>
+        <button class="btn" id="btnTheme" title="切换高对比深色主题">🌙 深色主题</button>
+        <button class="btn primary" id="btnExport" title="导出完整离线 HTML 文件">⬇ 导出离线 HTML</button>
+      </div>
+    </header>
+
+    <!-- 顶部快速导航条 -->
+    <nav class="quick-nav" aria-label="快速导航">
+      <a href="#sec-summary">核心结论</a>
+      <a href="#sec-pk">双卡直接 PK</a>
+      <a href="#sec-b1">基准 1：1 个 Epoch</a>
+      <a href="#sec-b2">基准 2：推荐 LoRA 参数与全程</a>
+      <a href="#sec-b3">基准 3：单张生图</a>
+      <a href="#sec-b4">基准 4：批量生图</a>
+    </nav>
+
+    <!-- 全局常驻控制栏 -->
+    <section class="control-bar" aria-label="全局参数控制栏">
+      <div class="control-row">
+        <div class="ctrl-group">
+          <span class="ctrl-label">AutoDL 计费档位</span>
+          <div class="segmented" id="billingSeg">
+            <button class="seg-btn active" data-billing="payLow">按量最低价</button>
+            <button class="seg-btn" data-billing="payHigh">按量高价档</button>
+            <button class="seg-btn" data-billing="member">会员按量最低</button>
+            <button class="seg-btn" data-billing="month">包月折合(÷720h)</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <div class="input-inline" title="AutoDL vGPU-32GB 市场参考：按量 1.66 / 会员 1.58 / 包月折合 1.20 元/时">
+            <span class="ctrl-label" style="color:var(--indigo);">4080 32G 魔改</span>
+            <input type="number" id="input4080Price" step="0.05" min="0.1" max="20" value="1.60" class="tabular" />
+            <span class="ctrl-label">元/时</span>
+            <span style="font-size:11px;color:var(--text-muted);">(vGPU-32G 1.66/会员1.58)</span>
+          </div>
+
+          <div class="input-inline">
+            <span class="ctrl-label">相对对比基准卡</span>
+            <select id="baselineSelect">
+              <option value="rtx4090" selected>RTX 4090 (默认)</option>
+              <option value="rtx4080_32g">4080 32G 魔改</option>
+              <option value="rtx3090">RTX 3090</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="control-row">
+        <div class="ctrl-group">
+          <span class="ctrl-label">实用工况</span>
+          <label class="toggle-pill" id="lblCompile">
+            <input type="checkbox" id="chkCompile" />
+            <span>Anima 开启 torch.compile (训练 ×0.625)</span>
+          </label>
+          <label class="toggle-pill" id="lblTurbo">
+            <input type="checkbox" id="chkTurbo" />
+            <span>Anima Turbo 模式 10步/CFG 1 (生图 ×0.20)</span>
+          </label>
+        </div>
+
+        <div class="ctrl-group">
+          <div class="slider-inline">
+            <span class="ctrl-label">开机拉环境与缓存固定耗时</span>
+            <input type="range" id="overheadSlider" min="0" max="10" step="1" value="0" />
+            <strong class="tabular" id="overheadVal" style="min-width:52px;text-align:right;color:var(--indigo);">0 分钟</strong>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         模块 0：顶部核心结论卡
+         ============================================================ -->
+    <section class="section" id="sec-summary">
+      <div class="summary-grid">
+        <article class="summary-card top-indigo">
+          <div class="summary-kicker">Anima / SDXL / SD 1.5 综合性价比之王</div>
+          <div class="summary-winner">RTX 4090 (1.98 元档)</div>
+          <p class="summary-text">在基准 1、2、4 均拿下最低单次总成本；若 1.98 元档满血 4090 暂时无货，优先选同价 <strong>RTX 4090D</strong>。</p>
+        </article>
+        <article class="summary-card top-sky">
+          <div class="summary-kicker">极速且不亏钱首选</div>
+          <div class="summary-winner">RTX 5090 (3.14 元档)</div>
+          <p class="summary-text">Anima 批量生图费用几乎贴脸 4090（0.64 vs 0.63 元），同时把等待时间缩短 <strong>35%–55%</strong>。</p>
+        </article>
+        <article class="summary-card top-amber">
+          <div class="summary-kicker">4080 32G 魔改 (1.60 元) 唯一赢 4090 场景</div>
+          <div class="summary-winner">Flux.1 纯 BF16 批量生图</div>
+          <p class="summary-text">靠 32G 免换页实现 0.73 vs 0.92 元，但仍慢且贵于 5090 与 A100；在 <strong>Anima 四项基准中无一跑赢 1.98 元 4090</strong>。</p>
+        </article>
+        <article class="summary-card top-emerald">
+          <div class="summary-kicker">Flux.1 纯 BF16 训练成本最低</div>
+          <div class="summary-winner">A100-PCIE-40G (3.45 / 包月 2.22 元)</div>
+          <p class="summary-text">40G HBM2e 免卸载 + 312 TFLOPS 无半速锁满血释放，长时训练与大 Batch 吞吐优势显著。</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         模块 1：交互式「双卡直接 PK 台」
+         ============================================================ -->
+    <section class="section" id="sec-pk">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title"><span class="section-num">1</span> 双卡直接 PK 台</h2>
+          <p class="section-desc">任选两张显卡与目标模型，并排比对四项基准的耗时、费用差额与胜负判定。</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="pk-toolbar">
+          <div class="ctrl-group">
+            <span class="ctrl-label">显卡 A</span>
+            <select id="pkCardA" class="btn sm"></select>
+            <span style="font-weight:800;color:var(--indigo);padding:0 4px;">VS</span>
+            <span class="ctrl-label">显卡 B</span>
+            <select id="pkCardB" class="btn sm"></select>
+          </div>
+          <div class="ctrl-group">
+            <span class="ctrl-label">聚焦模型</span>
+            <div class="segmented" id="pkModelSeg">
+              <button class="seg-btn" data-model="sd15">SD 1.5</button>
+              <button class="seg-btn" data-model="sdxl">SDXL</button>
+              <button class="seg-btn active" data-model="anima">Anima 2B</button>
+              <button class="seg-btn" data-model="flux1">Flux.1 Dev</button>
+            </div>
+          </div>
+        </div>
+        <div class="pk-verdict" id="pkVerdict"></div>
+        <div class="pk-grid" id="pkGrid"></div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         模块 2：基准 1 — 标准「1 个 Epoch」训练效率与成本
+         ============================================================ -->
+    <section class="section" id="sec-b1">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title"><span class="section-num">2</span> 基准 1：标准「1 个 Epoch」训练效率与成本</h2>
+          <p class="section-desc">强行对齐 1,000 有效样本 / Epoch（250 优化步），便于按实际数据集规模线性倍乘。</p>
+        </div>
+        <div class="ctrl-group">
+          <span class="ctrl-label">试算 Epoch 数量</span>
+          <div class="segmented" id="epochSeg">
+            <button class="seg-btn active" data-epochs="1">1 Epoch (250步)</button>
+            <button class="seg-btn" data-epochs="5">5 Epochs</button>
+            <button class="seg-btn" data-epochs="10">10 Epochs</button>
+            <button class="seg-btn" data-epochs="20">20 Epochs</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="spec-box">
+          <div>
+            <strong>固定口径：</strong><code>1,000 有效样本/Epoch</code>（如 100 图 × 10 repeats） · <code>Global Batch Size = 4</code>（250 步/Epoch） · <code>bf16</code> · <code>Rank 32 / Alpha 16</code> · <code>AdamW8bit</code> · <code>gradient_checkpointing = on</code> · 已完成 Text/Latent 预缓存；分辨率 SD 1.5 用 <code>512×512</code>，其余三模型用 <code>1024×1024</code>。
+          </div>
+          <span class="badge indigo" id="b1StateBadge">当前：1 Epoch · 纯算力口径</span>
+        </div>
+        <div class="table-wrap">
+          <table class="bench" id="tableB1"></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         模块 3：基准 2 — 推荐 LoRA 训练参数与全程耗时/成本
+         ============================================================ -->
+    <section class="section" id="sec-b2">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title"><span class="section-num">3</span> 基准 2：推荐 LoRA 训练参数与完整训练耗时 / 成本</h2>
+          <p class="section-desc">以 100 张精修图角色/画风集为基准，提供可直接抄作业的推荐参数及跑完全程的真实花费。</p>
+        </div>
+        <div class="ctrl-group">
+          <button class="btn sm" id="btnSmallAnima">Anima 小角色集 (750 步)：关</button>
+          <button class="btn sm primary" id="btnCopyAnima">📋 一键复制 Anima 推荐参数清单</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:14px;">
+        <div class="spec-box">
+          <strong>四模型推荐 LoRA 训练参数对照表（可直接抄作业）</strong>
+          <span class="badge indigo">主测关注：Anima 2B (CircleStone Labs)</span>
+        </div>
+        <div class="table-wrap">
+          <table class="params-table">
+            <thead>
+              <tr>
+                <th>参数项</th>
+                <th>SD 1.5</th>
+                <th>SDXL</th>
+                <th class="col-anima">Anima 2B (CircleStone 推荐) <span class="badge indigo">主测关注</span></th>
+                <th>Flux.1 Dev (纯 BF16)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>分辨率 &amp; 分桶</th>
+                <td><code>512×512</code> (bucket)</td>
+                <td><code>1024×1024</code> (bucket)</td>
+                <td class="col-anima"><code>1024×1024</code> (多分辨率 bucket)</td>
+                <td><code>1024×1024</code> (bucket)</td>
+              </tr>
+              <tr>
+                <th>Rank / Alpha</th>
+                <td class="tabular"><code>32 / 16</code></td>
+                <td class="tabular"><code>32 / 16</code></td>
+                <td class="col-anima tabular"><strong><code>32 / 16</code></strong>（或 <code>32 / 32</code>）</td>
+                <td class="tabular"><code>16 / 16</code></td>
+              </tr>
+              <tr>
+                <th>Global Batch Size</th>
+                <td class="tabular"><code>4</code></td>
+                <td class="tabular"><code>4</code></td>
+                <td class="col-anima tabular"><strong><code>4</code></strong>（作者明确建议，更大收益递减）</td>
+                <td class="tabular"><code>4</code>（24G/32G 用 <code>1×4</code>）</td>
+              </tr>
+              <tr>
+                <th>学习率 (LR)</th>
+                <td>UNet <code>1e-4</code>, TE <code>5e-5</code></td>
+                <td>UNet <code>1e-4</code>, TE <code>1e-5</code></td>
+                <td class="col-anima"><strong>DiT <code>2e-5</code></strong>（小集可试 <code>5e-5</code>），<strong><code>llm_adapter_lr = 0</code></strong></td>
+                <td>DiT <code>1e-4</code>，冻结 T5 / CLIP</td>
+              </tr>
+              <tr>
+                <th>优化器与调度</th>
+                <td><code>AdamW8bit</code>, cosine</td>
+                <td><code>AdamW8bit</code>, cosine</td>
+                <td class="col-anima"><code>AdamW</code> (<code>betas=[0.9, 0.99]</code>) 或 <code>AdamW8bit</code></td>
+                <td><code>AdamW8bit</code>, constant / cosine</td>
+              </tr>
+              <tr>
+                <th>专属关键参数</th>
+                <td><code>min_snr_gamma=5</code></td>
+                <td><code>min_snr_gamma=5</code></td>
+                <td class="col-anima"><code>timestep_sampling=shift</code>, <code>discrete_flow_shift=1.5</code>, <code>sigmoid_scale=1.2</code></td>
+                <td><code>timestep_sampling=shift</code>, <code>flow_shift=3.1582</code>, <code>guidance=1.0</code></td>
+              </tr>
+              <tr>
+                <th>推荐总步数</th>
+                <td class="tabular"><strong>2,000 步</strong> (8 Epochs)</td>
+                <td class="tabular"><strong>1,500 步</strong> (6 Epochs)</td>
+                <td class="col-anima tabular" id="animaStepsCell"><strong>1,500 步</strong>（6 Epochs；小角色集 750 步减半）</td>
+                <td class="tabular"><strong>1,000 步</strong> (4 Epochs)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="spec-box">
+          <strong>按推荐参数跑完完整训练的耗时与总费用</strong>
+          <span class="badge slate" id="b2StateBadge">纯算力口径 · 0 分钟固定开销</span>
+        </div>
+        <div class="table-wrap">
+          <table class="bench" id="tableB2"></table>
+        </div>
+
+        <!-- 内联 SVG 帕累托散点图 -->
+        <div class="chart-card-head">
+          <div>
+            <strong style="font-size:13.5px;" id="paretoTitle">完整训练「耗时 vs 费用」帕累托散点图</strong>
+            <span style="font-size:12px;color:var(--text-muted);margin-left:8px;">左下角为又快又省钱的最优区</span>
+          </div>
+          <div class="segmented" id="paretoModelSeg">
+            <button class="seg-btn" data-model="sd15">SD 1.5</button>
+            <button class="seg-btn" data-model="sdxl">SDXL</button>
+            <button class="seg-btn active" data-model="anima">Anima 2B</button>
+            <button class="seg-btn" data-model="flux1">Flux.1 Dev</button>
+          </div>
+        </div>
+        <div class="chart-body" id="paretoSvgWrap"></div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         模块 4：基准 3 — 单张图片生成延迟（Batch = 1）
+         ============================================================ -->
+    <section class="section" id="sec-b3">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title"><span class="section-num">4</span> 基准 3：单张图片生成延迟（Batch = 1）</h2>
+          <p class="section-desc">模型已常驻显存、不含首次冷加载耗时，衡量交互式抽卡与实时预览体验。</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="spec-box">
+          <div>
+            <strong>推理口径：</strong>SD 1.5 (<code>512×512, 25步, CFG 7</code>) · SDXL (<code>1024×1024, 25步, CFG 7</code>) · Anima Base v1.0 (<code>1024×1024, 35步, CFG 4.5</code>；顶部可切换 Turbo 10 步 CFG 1 约 0.2× 耗时) · Flux.1 Dev BF16 (<code>1024×1024, 20步, Guidance 3.5</code>)
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="bench" id="tableB3"></table>
+        </div>
+
+        <div class="chart-card-head">
+          <div>
+            <strong style="font-size:13.5px;" id="b3ChartTitle">单张生图延迟对比（秒/张，越短越快）</strong>
+          </div>
+          <div class="segmented" id="b3ModelSeg">
+            <button class="seg-btn" data-model="sd15">SD 1.5</button>
+            <button class="seg-btn" data-model="sdxl">SDXL</button>
+            <button class="seg-btn active" data-model="anima">Anima 2B</button>
+            <button class="seg-btn" data-model="flux1">Flux.1 Dev</button>
+          </div>
+        </div>
+        <div class="chart-body" id="b3SvgWrap"></div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         模块 5：基准 4 — Batch 批量生成图片（吞吐 & 总成本）
+         ============================================================ -->
+    <section class="section" id="sec-b4">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title"><span class="section-num">5</span> 基准 4：Batch 批量生成图片（吞吐与总成本）</h2>
+          <p class="section-desc">开启各卡显存内可吃满的最优推理 Batch Size，衡量大规模出图与数据集清洗成本。</p>
+        </div>
+        <div class="ctrl-group">
+          <span class="ctrl-label">批量张数</span>
+          <div class="segmented" id="batchCountSeg">
+            <button class="seg-btn active" data-count="100">100 张 (默认)</button>
+            <button class="seg-btn" data-count="500">500 张</button>
+            <button class="seg-btn" data-count="1000">1,000 张</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="spec-box">
+          <div>
+            <strong>Batch 口径：</strong>SD 1.5 / SDXL / Anima 开 <code>BS=4~8</code>（12G 卡限 <code>BS=2</code>）；Flux.1 Dev BF16 在 24G 卡 <code>BS=1 + 卸载</code>，32G 卡 <code>BS=2</code>，40G 卡 <code>BS=4</code>。单元格同步折算<strong>每张图片成本（分/张）</strong>。
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="bench" id="tableB4"></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 页脚声明 -->
+    <footer class="report-footer">
+      <h4>数据来源、架构说明与口径备注</h4>
+      <ul>
+        <li><strong>AutoDL 报价快照：</strong>抓取时间 <code>2026-12-29 02:04 CST</code>（9 个地区/专区、3413 条机器记录，普通用户按单卡计，不含数据盘扩容与公网流量费）。其中 <code>4080 32G 魔改卡</code> 默认按 <code>1.60 元/时</code> 计算（包月档参考 AutoDL <code>vGPU-32GB</code> 的 <code>1.20 元/时</code>，若你手动修改了输入框单价则全档按自定义单价测算）。</li>
+        <li><strong>Anima 架构说明：</strong>由 <strong>CircleStone Labs</strong> 推出，基于 <code>NVIDIA Cosmos-Predict2-2B DiT</code> + <code>Qwen3-0.6B</code> + 6 层 LLM Adapter + <code>qwen_image_vae</code>，<strong>不兼容 SD 1.5 / SDXL / Flux.1</strong>。</li>
+        <li><strong>精度与估算边界：</strong>本报告全部数据均锁死在 <strong>纯 BF16 精度</strong>（未计入 40/50 系 FP8 加速）；耗时与成本为同口径工程估算，实际会随图像分桶比例、磁盘 IO 及驱动版本略有浮动。</li>
+      </ul>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      /* ============================================================
+         1. 精确数据源（与评测口径 100% 对齐）
+         ============================================================ */
+      const MODELS = [
+        { id: "sd15", name: "SD 1.5", short: "SD 1.5", sub: "512×512 · 250步/Ep" },
+        { id: "sdxl", name: "SDXL", short: "SDXL", sub: "1024×1024 · 250步/Ep" },
+        { id: "anima", name: "Anima 2B", short: "Anima 2B", sub: "CircleStone Labs · 1024×1024", highlight: true },
+        { id: "flux1", name: "Flux.1 Dev", short: "Flux.1 Dev", sub: "1024×1024 · 纯 BF16" }
+      ];
+
+      const GPUS = [
+        {
+          id: "rtx3080ti", name: "RTX 3080 Ti", vram: "12G", bw: "912 GB/s", bf16: "68.2",
+          prices: { payLow: 1.03, payHigh: 1.14, member: 0.98, month: 0.86 },
+          color: "#f59e0b"
+        },
+        {
+          id: "rtx3090", name: "RTX 3090", vram: "24G", bw: "936 GB/s", bf16: "71.2",
+          prices: { payLow: 1.39, payHigh: 1.66, member: 1.32, month: 0.97 },
+          color: "#64748b"
+        },
+        {
+          id: "rtx4080_32g", name: "4080 32G 魔改", vram: "32G", bw: "717 GB/s", bf16: "97.5",
+          prices: { payLow: 1.60, payHigh: 1.60, member: 1.60, month: 1.20 },
+          isCustom: true, color: "#7c3aed"
+        },
+        {
+          id: "rtx4090d", name: "RTX 4090D", vram: "24G", bw: "1008 GB/s", bf16: "147.0",
+          prices: { payLow: 1.98, payHigh: 1.98, member: 1.88, month: 1.31 },
+          color: "#10b981"
+        },
+        {
+          id: "rtx4090", name: "RTX 4090", vram: "24G", bw: "1008 GB/s", bf16: "165.2",
+          prices: { payLow: 1.98, payHigh: 2.29, member: 1.88, month: 1.46 },
+          color: "#4f46e5"
+        },
+        {
+          id: "rtx5090", name: "RTX 5090", vram: "32G", bw: "1792 GB/s", bf16: "209.5",
+          prices: { payLow: 3.14, payHigh: 3.24, member: 2.98, month: 2.57 },
+          color: "#0284c7"
+        },
+        {
+          id: "a100_40g", name: "A100-PCIE-40G", vram: "40G HBM2e", bw: "1555 GB/s", bf16: "312.0 (无锁)",
+          prices: { payLow: 3.45, payHigh: 3.45, member: 3.28, month: 2.22 },
+          color: "#0d9488"
+        }
+      ];
+
+      // 基准 1：1 个 Epoch（250 步，分钟）
+      const B1_DATA = {
+        rtx3080ti:  { sd15: { t: 2.2 }, sdxl: { t: 12.1, tag: "BS=1×4", tone: "amber" }, anima: { t: 13.7, tag: "BS=1×4", tone: "amber" }, flux1: { t: null, na: "OOM / 不可用" } },
+        rtx3090:    { sd15: { t: 2.1 }, sdxl: { t: 10.0 }, anima: { t: 12.2 }, flux1: { t: 56.3, tag: "重卸载", tone: "rose" } },
+        rtx4080_32g:{ sd15: { t: 1.6 }, sdxl: { t: 7.5 },  anima: { t: 9.2 },  flux1: { t: 36.7, tag: "免重卸载", tone: "emerald" } },
+        rtx4090d:   { sd15: { t: 1.1 }, sdxl: { t: 5.1 },  anima: { t: 6.2 },  flux1: { t: 32.5, tag: "需卸载", tone: "amber" } },
+        rtx4090:    { sd15: { t: 1.0 }, sdxl: { t: 4.6 },  anima: { t: 5.6 },  flux1: { t: 29.2, tag: "需卸载", tone: "amber" } },
+        rtx5090:    { sd15: { t: 0.8 }, sdxl: { t: 3.4 },  anima: { t: 4.1 },  flux1: { t: 17.5, tag: "无卸载", tone: "emerald" } },
+        a100_40g:   { sd15: { t: 0.7 }, sdxl: { t: 3.2 },  anima: { t: 3.7 },  flux1: { t: 15.0, tag: "无卸载", tone: "emerald" } }
+      };
+
+      // 基准 2：推荐 LoRA 参数全程耗时（分钟）
+      const B2_DATA = {
+        rtx3080ti:  { sd15: { t: 17.6 }, sdxl: { t: 72.6, tag: "BS=1×4", tone: "amber" }, anima: { t: 82.2, tag: "BS=1×4", tone: "amber" }, flux1: { t: null, na: "不可用" } },
+        rtx3090:    { sd15: { t: 16.8 }, sdxl: { t: 60.0 }, anima: { t: 73.2 }, flux1: { t: 225.2, tag: "重卸载", tone: "rose" } },
+        rtx4080_32g:{ sd15: { t: 12.8 }, sdxl: { t: 45.0 }, anima: { t: 55.2 }, flux1: { t: 146.8, tag: "免重卸载", tone: "emerald" } },
+        rtx4090d:   { sd15: { t: 8.8 },  sdxl: { t: 30.6 }, anima: { t: 37.2 }, flux1: { t: 130.0, tag: "需卸载", tone: "amber" } },
+        rtx4090:    { sd15: { t: 8.0 },  sdxl: { t: 27.6 }, anima: { t: 33.6 }, flux1: { t: 116.8, tag: "需卸载", tone: "amber" } },
+        rtx5090:    { sd15: { t: 6.2 },  sdxl: { t: 20.4 }, anima: { t: 24.6 }, flux1: { t: 70.0, tag: "无卸载", tone: "emerald" } },
+        a100_40g:   { sd15: { t: 5.9 },  sdxl: { t: 19.2 }, anima: { t: 22.2 }, flux1: { t: 60.0, tag: "无卸载", tone: "emerald" } }
+      };
+
+      // 基准 3：单张图片生成延迟（秒/张）
+      const B3_DATA = {
+        rtx3080ti:  { sd15: { s: 1.35 }, sdxl: { s: 7.3 }, anima: { s: 27.0 }, flux1: { s: 95, display: ">90 秒", tag: "严重换页", tone: "rose" } },
+        rtx3090:    { sd15: { s: 1.30 }, sdxl: { s: 7.0 }, anima: { s: 26.0 }, flux1: { s: 40.0, tag: "含卸载", tone: "amber" } },
+        rtx4080_32g:{ sd15: { s: 1.10 }, sdxl: { s: 6.2 }, anima: { s: 22.5 }, flux1: { s: 19.5, tag: "32G 免换页", tone: "emerald" } },
+        rtx4090d:   { sd15: { s: 0.80 }, sdxl: { s: 4.4 }, anima: { s: 16.0 }, flux1: { s: 20.0, tag: "含卸载", tone: "amber" } },
+        rtx4090:    { sd15: { s: 0.70 }, sdxl: { s: 4.0 }, anima: { s: 14.5 }, flux1: { s: 18.0, tag: "含卸载", tone: "amber" } },
+        rtx5090:    { sd15: { s: 0.50 }, sdxl: { s: 2.7 }, anima: { s: 9.5 },  flux1: { s: 9.0, tag: "免换页", tone: "emerald" } },
+        a100_40g:   { sd15: { s: 0.80 }, sdxl: { s: 3.5 }, anima: { s: 11.5 }, flux1: { s: 10.5, tag: "免换页", tone: "emerald" } }
+      };
+
+      // 基准 4：Batch 批量生成 100 张耗时（分钟）
+      const B4_DATA = {
+        rtx3080ti:  { sd15: { t: 1.7 }, sdxl: { t: 10.5 }, anima: { t: 39.0 }, flux1: { t: null, na: ">150 分 / 不实用" } },
+        rtx3090:    { sd15: { t: 1.6 }, sdxl: { t: 9.5 },  anima: { t: 36.0 }, flux1: { t: 63.0, tag: "BS=1", tone: "amber" } },
+        rtx4080_32g:{ sd15: { t: 1.3 }, sdxl: { t: 8.2 },  anima: { t: 30.0 }, flux1: { t: 27.5, tag: "BS=2", tone: "emerald" } },
+        rtx4090d:   { sd15: { t: 1.0 }, sdxl: { t: 5.8 },  anima: { t: 21.5 }, flux1: { t: 31.0, tag: "BS=1", tone: "amber" } },
+        rtx4090:    { sd15: { t: 0.9 }, sdxl: { t: 5.2 },  anima: { t: 19.2 }, flux1: { t: 28.0, tag: "BS=1", tone: "amber" } },
+        rtx5090:    { sd15: { t: 0.6 }, sdxl: { t: 3.4 },  anima: { t: 12.2 }, flux1: { t: 12.8, tag: "BS=2", tone: "emerald" } },
+        a100_40g:   { sd15: { t: 0.6 }, sdxl: { t: 3.8 },  anima: { t: 13.0 }, flux1: { t: 12.0, tag: "BS=4", tone: "emerald" } }
+      };
+
+      /* ============================================================
+         2. 全局交互状态
+         ============================================================ */
+      const state = {
+        billing: "payLow",       // payLow | payHigh | member | month
+        custom4080Price: 1.60,
+        custom4080Touched: false,
+        baselineGpu: "rtx4090",
+        animaCompile: false,     // 开启后 B1 & B2 的 Anima 耗时 × 0.625
+        animaTurbo: false,       // 开启后 B3 & B4 的 Anima 耗时 × 0.20
+        overheadMin: 0,          // 0–10 分钟，计入 B1, B2, B4 总花费
+        epochs: 1,               // 1 | 5 | 10 | 20
+        smallAnima: false,       // 开启后 B2 Anima 750 步 (×0.5)
+        batchCount: 100,         // 100 | 500 | 1000
+        pkCardA: "rtx4080_32g",
+        pkCardB: "rtx4090",
+        pkModel: "anima",
+        paretoModel: "anima",
+        b3ChartModel: "anima"
+      };
+
+      /* ============================================================
+         3. 核心计算函数
+         ============================================================ */
+      const getGpu = id => GPUS.find(g => g.id === id);
+
+      function getHourlyRate(gpu) {
+        if (gpu.isCustom) {
+          // 包月档若未手动改动自定义单价，则参考 vGPU-32GB 1.20；若改动过则跟随自定义单价
+          if (state.billing === "month" && !state.custom4080Touched) return 1.20;
+          return state.custom4080Price;
+        }
+        return gpu.prices[state.billing];
+      }
+
+      function getB1(gpuId, modelId) {
+        const raw = B1_DATA[gpuId][modelId];
+        if (raw.t === null) return { valid: false, na: raw.na };
+        let t = raw.t * state.epochs;
+        if (modelId === "anima" && state.animaCompile) t *= 0.625;
+        const rate = getHourlyRate(getGpu(gpuId));
+        const cost = ((t + state.overheadMin) / 60) * rate;
+        return { valid: true, t, totalT: t + state.overheadMin, cost, tag: raw.tag, tone: raw.tone };
+      }
+
+      function getB2(gpuId, modelId) {
+        const raw = B2_DATA[gpuId][modelId];
+        if (raw.t === null) return { valid: false, na: raw.na };
+        let t = raw.t;
+        if (modelId === "anima") {
+          if (state.smallAnima) t *= 0.5;
+          if (state.animaCompile) t *= 0.625;
+        }
+        const rate = getHourlyRate(getGpu(gpuId));
+        const cost = ((t + state.overheadMin) / 60) * rate;
+        return { valid: true, t, totalT: t + state.overheadMin, cost, tag: raw.tag, tone: raw.tone };
+      }
+
+      function getB3(gpuId, modelId) {
+        const raw = B3_DATA[gpuId][modelId];
+        let s = raw.s;
+        if (modelId === "anima" && state.animaTurbo) s *= 0.20;
+        const display = raw.display || `${s < 10 ? s.toFixed(s < 2 ? 2 : 1) : s.toFixed(1)} 秒`;
+        return { valid: true, s, display, isOverflow: Boolean(raw.display), tag: raw.tag, tone: raw.tone };
+      }
+
+      function getB4(gpuId, modelId) {
+        const raw = B4_DATA[gpuId][modelId];
+        if (raw.t === null) return { valid: false, na: raw.na };
+        let t = raw.t * (state.batchCount / 100);
+        if (modelId === "anima" && state.animaTurbo) t *= 0.20;
+        const rate = getHourlyRate(getGpu(gpuId));
+        const cost = ((t + state.overheadMin) / 60) * rate;
+        const fenPerImg = (cost * 100) / state.batchCount;
+        return { valid: true, t, totalT: t + state.overheadMin, cost, fenPerImg, tag: raw.tag, tone: raw.tone };
+      }
+
+      function fmtMin(m) {
+        return m >= 100 ? `${m.toFixed(0)} 分` : `${m.toFixed(1)} 分`;
+      }
+      function fmtYuan(y) {
+        return `${y.toFixed(2)} 元`;
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(showToast._timer);
+        showToast._timer = setTimeout(() => el.classList.remove("show"), 2200);
+      }
+
+      /* ============================================================
+         4. 通用表格渲染器（B1 / B2 / B4 共用）
+         ============================================================ */
+      function renderCostTimeTable(tableId, getter, options = {}) {
+        const table = document.getElementById(tableId);
+        const baseGpu = getGpu(state.baselineGpu);
+
+        // 统计每列最快、最省钱以及最大耗时（用于进度条）
+        const stats = {};
+        MODELS.forEach(m => {
+          const vals = GPUS.map(g => ({ id: g.id, ...getter(g.id, m.id) })).filter(v => v.valid);
+          const minT = Math.min(...vals.map(v => v.t));
+          const minC = Math.min(...vals.map(v => v.cost));
+          const maxT = Math.max(...vals.map(v => v.t));
+          stats[m.id] = { minT, minC, maxT };
+        });
+
+        let html = `<thead><tr><th class="gpu-col">显卡型号 / 规格</th>`;
+        MODELS.forEach(m => {
+          html += `<th class="${m.highlight ? "col-anima" : ""}">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span>${m.name}</span>
+              ${m.highlight ? `<span class="badge indigo">主测关注</span>` : ""}
+            </div>
+            <div style="font-size:11px;font-weight:500;color:var(--text-muted);margin-top:2px;">${m.sub}</div>
+          </th>`;
+        });
+        html += `</tr></thead><tbody>`;
+
+        GPUS.forEach(g => {
+          const rate = getHourlyRate(g);
+          html += `<tr><th class="gpu-cell">
+            <div class="gpu-name">
+              <span>${g.name}</span>
+              ${g.id === state.baselineGpu ? `<span class="badge slate">基准</span>` : ""}
+            </div>
+            <div class="gpu-meta tabular">${g.vram} · ${g.bw} · BF16 ${g.bf16} T</div>
+            <div class="gpu-price tabular">¥${rate.toFixed(2)} / 时</div>
+          </th>`;
+
+          MODELS.forEach(m => {
+            const d = getter(g.id, m.id);
+            const cls = m.highlight ? "col-anima" : "";
+            if (!d.valid) {
+              html += `<td class="${cls}">
+                <div class="cell-top"><span class="badge rose">不可用</span></div>
+                <div class="cell-na">${d.na}</div>
+              </td>`;
+              return;
+            }
+            const st = stats[m.id];
+            const isFastest = Math.abs(d.t - st.minT) < 0.001;
+            const isCheapest = Math.abs(d.cost - st.minC) < 0.005;
+            const baseData = getter(state.baselineGpu, m.id);
+
+            let relHtml = "";
+            if (g.id === state.baselineGpu) {
+              relHtml = `相对基准卡 (${baseGpu.name})`;
+            } else if (baseData.valid) {
+              const speedRatio = baseData.t / d.t;
+              const diffYuan = d.cost - baseData.cost;
+              const diffSign = diffYuan >= 0 ? "+" : "";
+              relHtml = `速度 ${speedRatio.toFixed(2)}× · 费用 ${diffSign}${diffYuan.toFixed(2)} 元`;
+            }
+
+            // 速度条：越快条越长
+            const speedPct = Math.max(12, Math.min(100, (st.minT / d.t) * 100));
+            const barClass = isCheapest ? "cheap" : isFastest ? "fast" : (d.tone === "amber" || d.tone === "rose" ? "warn" : "");
+
+            html += `<td class="${cls}">
+              <div class="cell-top">
+                ${isCheapest ? `<span class="badge emerald">最省钱</span>` : ""}
+                ${isFastest ? `<span class="badge sky">最快</span>` : ""}
+                ${d.tag ? `<span class="badge ${d.tone || "slate"}">${d.tag}</span>` : ""}
+              </div>
+              <div class="cell-primary tabular">
+                ${fmtMin(d.t)} <span class="cell-cost">/ ${fmtYuan(d.cost)}</span>
+              </div>
+              ${options.showPerImg ? `<div class="cell-rel tabular" style="color:var(--indigo);font-weight:600;">约 ${d.fenPerImg.toFixed(2)} 分/张</div>` : ""}
+              <div class="cell-rel tabular">${relHtml}</div>
+              <div class="cell-bar-track"><div class="cell-bar-fill ${barClass}" style="width:${speedPct.toFixed(1)}%"></div></div>
+            </td>`;
+          });
+          html += `</tr>`;
+        });
+        html += `</tbody>`;
+        table.innerHTML = html;
+      }
+
+      /* ============================================================
+         5. 渲染基准 3（单张延迟表）
+         ============================================================ */
+      function renderB3Table() {
+        const table = document.getElementById("tableB3");
+        const baseGpu = getGpu(state.baselineGpu);
+        const stats = {};
+        MODELS.forEach(m => {
+          const vals = GPUS.map(g => getB3(g.id, m.id).s);
+          stats[m.id] = { minS: Math.min(...vals), maxS: Math.max(...vals) };
+        });
+
+        let html = `<thead><tr><th class="gpu-col">显卡型号 / 规格</th>`;
+        MODELS.forEach(m => {
+          html += `<th class="${m.highlight ? "col-anima" : ""}">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span>${m.name}</span>
+              ${m.highlight ? `<span class="badge indigo">主测关注</span>` : ""}
+            </div>
+          </th>`;
+        });
+        html += `</tr></thead><tbody>`;
+
+        GPUS.forEach(g => {
+          html += `<tr><th class="gpu-cell">
+            <div class="gpu-name">${g.name} ${g.id === state.baselineGpu ? `<span class="badge slate">基准</span>` : ""}</div>
+            <div class="gpu-meta tabular">${g.vram} · ${g.bw}</div>
+          </th>`;
+          MODELS.forEach(m => {
+            const d = getB3(g.id, m.id);
+            const st = stats[m.id];
+            const isFastest = Math.abs(d.s - st.minS) < 0.001;
+            const baseD = getB3(state.baselineGpu, m.id);
+            const ratio = baseD.s / d.s;
+            const speedPct = Math.max(8, Math.min(100, (st.minS / d.s) * 100));
+
+            html += `<td class="${m.highlight ? "col-anima" : ""}">
+              <div class="cell-top">
+                ${isFastest ? `<span class="badge sky">最快</span>` : ""}
+                ${d.tag ? `<span class="badge ${d.tone || "slate"}">${d.tag}</span>` : ""}
+              </div>
+              <div class="cell-primary tabular">${d.display}</div>
+              <div class="cell-rel tabular">${g.id === state.baselineGpu ? `相对基准 (${baseGpu.name})` : `相对基准 ${ratio.toFixed(2)}×`}</div>
+              <div class="cell-bar-track"><div class="cell-bar-fill ${isFastest ? "fast" : d.isOverflow ? "warn" : ""}" style="width:${speedPct.toFixed(1)}%"></div></div>
+            </td>`;
+          });
+          html += `</tr>`;
+        });
+        html += `</tbody>`;
+        table.innerHTML = html;
+      }
+
+      /* ============================================================
+         6. 渲染模块 1：双卡直接 PK 台
+         ============================================================ */
+      function renderPK() {
+        const gA = getGpu(state.pkCardA);
+        const gB = getGpu(state.pkCardB);
+        const m = MODELS.find(x => x.id === state.pkModel);
+
+        const b1A = getB1(gA.id, m.id), b1B = getB1(gB.id, m.id);
+        const b2A = getB2(gA.id, m.id), b2B = getB2(gB.id, m.id);
+        const b3A = getB3(gA.id, m.id), b3B = getB3(gB.id, m.id);
+        const b4A = getB4(gA.id, m.id), b4B = getB4(gB.id, m.id);
+
+        // 动态一句话胜负判定
+        let verdict = "";
+        if (!b2A.valid || !b2B.valid) {
+          verdict = `在 <strong>${m.name}</strong> 纯 BF16 下，${!b2A.valid ? gA.name : gB.name} 因显存不足无法完成训练，<strong>${b2A.valid ? gA.name : gB.name}</strong> 直接胜出。`;
+        } else {
+          const costDiff = b2A.cost - b2B.cost;
+          const timeRatio = b2A.t / b2B.t;
+          if (costDiff > 0.005 && timeRatio > 1.02) {
+            verdict = `在 <strong>${m.name}</strong> 完整训练中，<strong>${gB.name}</strong> 完胜：比 ${gA.name} 快 <strong>${timeRatio.toFixed(2)}×</strong>，且单次训练还便宜 <strong>${costDiff.toFixed(2)} 元（${((costDiff / b2A.cost) * 100).toFixed(1)}%）</strong>。`;
+          } else if (costDiff < -0.005 && timeRatio < 0.98) {
+            verdict = `在 <strong>${m.name}</strong> 完整训练中，<strong>${gA.name}</strong> 完胜：比 ${gB.name} 快 <strong>${(1 / timeRatio).toFixed(2)}×</strong>，且便宜 <strong>${Math.abs(costDiff).toFixed(2)} 元（${((Math.abs(costDiff) / b2B.cost) * 100).toFixed(1)}%）</strong>。`;
+          } else {
+            const cheaper = costDiff < 0 ? gA.name : gB.name;
+            const faster = timeRatio < 1 ? gA.name : gB.name;
+            verdict = `在 <strong>${m.name}</strong> 完整训练中各有胜负：<strong>${cheaper}</strong> 总费用更省（差额 ${Math.abs(costDiff).toFixed(2)} 元），<strong>${faster}</strong> 速度更快。`;
+          }
+        }
+        document.getElementById("pkVerdict").innerHTML = verdict;
+
+        const items = [
+          { title: `基准 1：${state.epochs} 个 Epoch`, a: b1A, b: b1B, type: "costTime" },
+          { title: `基准 2：推荐参数完整训练`, a: b2A, b: b2B, type: "costTime" },
+          { title: `基准 3：单张生图延迟`, a: b3A, b: b3B, type: "sec" },
+          { title: `基准 4：批量生图 (${state.batchCount}张)`, a: b4A, b: b4B, type: "costTime" }
+        ];
+
+        document.getElementById("pkGrid").innerHTML = items.map(it => {
+          if (it.type === "sec") {
+            const maxS = Math.max(it.a.s, it.b.s);
+            const pctA = (it.a.s / maxS) * 100;
+            const pctB = (it.b.s / maxS) * 100;
+            const faster = it.a.s < it.b.s ? gA.name : gB.name;
+            const ratio = Math.max(it.a.s, it.b.s) / Math.min(it.a.s, it.b.s);
+            return `<div class="pk-item">
+              <div class="pk-item-title"><span>${it.title}</span><span class="badge sky">延迟</span></div>
+              <div class="pk-row">
+                <div class="pk-row-head"><span>${gA.name}</span><strong class="tabular">${it.a.display}</strong></div>
+                <div class="pk-bar-track"><div class="pk-bar-fill" style="width:${pctA.toFixed(1)}%;background:${gA.color};"></div></div>
+              </div>
+              <div class="pk-row">
+                <div class="pk-row-head"><span>${gB.name}</span><strong class="tabular">${it.b.display}</strong></div>
+                <div class="pk-bar-track"><div class="pk-bar-fill" style="width:${pctB.toFixed(1)}%;background:${gB.color};"></div></div>
+              </div>
+              <div class="pk-diff tabular"><strong>${faster}</strong> 快 ${ratio.toFixed(2)}×（差 ${Math.abs(it.a.s - it.b.s).toFixed(1)} 秒）</div>
+            </div>`;
+          }
+
+          if (!it.a.valid || !it.b.valid) {
+            return `<div class="pk-item">
+              <div class="pk-item-title"><span>${it.title}</span><span class="badge rose">受限</span></div>
+              <div class="pk-row-head"><span>${gA.name}</span><strong class="tabular">${it.a.valid ? `${fmtMin(it.a.t)} / ${fmtYuan(it.a.cost)}` : it.a.na}</strong></div>
+              <div class="pk-row-head"><span>${gB.name}</span><strong class="tabular">${it.b.valid ? `${fmtMin(it.b.t)} / ${fmtYuan(it.b.cost)}` : it.b.na}</strong></div>
+              <div class="pk-diff">显存门槛不满足，无法直接对比。</div>
+            </div>`;
+          }
+
+          const maxC = Math.max(it.a.cost, it.b.cost, 0.01);
+          const diffC = it.a.cost - it.b.cost;
+          const pctDiff = ((Math.abs(diffC) / Math.max(it.a.cost, it.b.cost)) * 100).toFixed(1);
+          const cheaper = diffC <= 0 ? gA.name : gB.name;
+          return `<div class="pk-item">
+            <div class="pk-item-title"><span>${it.title}</span><span class="badge emerald">耗时/费用</span></div>
+            <div class="pk-row">
+              <div class="pk-row-head"><span>${gA.name}</span><strong class="tabular">${fmtMin(it.a.t)} / ${fmtYuan(it.a.cost)}</strong></div>
+              <div class="pk-bar-track"><div class="pk-bar-fill" style="width:${((it.a.cost / maxC) * 100).toFixed(1)}%;background:${gA.color};"></div></div>
+            </div>
+            <div class="pk-row">
+              <div class="pk-row-head"><span>${gB.name}</span><strong class="tabular">${fmtMin(it.b.t)} / ${fmtYuan(it.b.cost)}</strong></div>
+              <div class="pk-bar-track"><div class="pk-bar-fill" style="width:${((it.b.cost / maxC) * 100).toFixed(1)}%;background:${gB.color};"></div></div>
+            </div>
+            <div class="pk-diff tabular"><strong>${cheaper}</strong> 省 ${Math.abs(diffC).toFixed(2)} 元（-${pctDiff}%）</div>
+          </div>`;
+        }).join("");
+      }
+
+      /* ============================================================
+         7. 动态内联 SVG：基准 2 帕累托散点图
+         ============================================================ */
+      function renderParetoSvg() {
+        const wrap = document.getElementById("paretoSvgWrap");
+        const m = MODELS.find(x => x.id === state.paretoModel);
+        document.getElementById("paretoTitle").textContent = `${m.name} 完整训练「耗时 vs 费用」帕累托散点图`;
+
+        const pts = GPUS.map(g => ({ gpu: g, ...getB2(g.id, m.id) })).filter(p => p.valid);
+        const W = 820, H = 280;
+        const pad = { top: 24, right: 90, bottom: 42, left: 56 };
+        const pW = W - pad.left - pad.right;
+        const pH = H - pad.top - pad.bottom;
+
+        const maxX = Math.max(...pts.map(p => p.t)) * 1.12;
+        const maxY = Math.max(...pts.map(p => p.cost)) * 1.18;
+        const xS = v => pad.left + (v / maxX) * pW;
+        const yS = v => pad.top + pH - (v / maxY) * pH;
+
+        const sorted = [...pts].sort((a, b) => a.t - b.t);
+        const frontier = [];
+        let minC = Infinity;
+        sorted.forEach(p => { if (p.cost < minC) { frontier.push(p); minC = p.cost; } });
+
+        let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="帕累托散点图">`;
+        svg += `<rect x="${pad.left}" y="${pad.top + pH * 0.58}" width="${pW * 0.42}" height="${pH * 0.42}" rx="8" fill="var(--emerald-soft)" opacity="0.7" />`;
+        svg += `<text x="${pad.left + 8}" y="${pad.top + pH * 0.58 + 16}" font-size="11" font-weight="700" fill="var(--emerald)">↙ 帕累托最优区（又快又省）</text>`;
+
+        for (let i = 0; i <= 4; i++) {
+          const yv = (maxY / 4) * i, y = yS(yv);
+          svg += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="var(--border)" stroke-dasharray="${i === 0 ? "" : "3,3"}" />`;
+          svg += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" fill="var(--text-muted)" class="tabular">¥${yv.toFixed(2)}</text>`;
+          const xv = (maxX / 4) * i, x = xS(xv);
+          svg += `<line x1="${x}" y1="${pad.top}" x2="${x}" y2="${pad.top + pH}" stroke="var(--border)" stroke-dasharray="${i === 0 ? "" : "3,3"}" />`;
+          svg += `<text x="${x}" y="${pad.top + pH + 18}" text-anchor="middle" font-size="10.5" fill="var(--text-muted)" class="tabular">${xv.toFixed(0)} 分</text>`;
+        }
+
+        if (frontier.length >= 2) {
+          const d = frontier.map((p, i) => `${i === 0 ? "M" : "L"} ${xS(p.t).toFixed(1)} ${yS(p.cost).toFixed(1)}`).join(" ");
+          svg += `<path d="${d}" fill="none" stroke="var(--emerald)" stroke-width="2" stroke-dasharray="5,4" />`;
+        }
+
+        pts.forEach(p => {
+          const cx = xS(p.t), cy = yS(p.cost);
+          svg += `<g>
+            <circle cx="${cx}" cy="${cy}" r="6.5" fill="${p.gpu.color}" stroke="var(--surface)" stroke-width="2" />
+            <text x="${cx + 9}" y="${cy + 4}" font-size="11" font-weight="700" fill="var(--text-secondary)" class="tabular">${p.gpu.name} (${p.t.toFixed(1)}分 / ¥${p.cost.toFixed(2)})</text>
+          </g>`;
+        });
+
+        svg += `<text x="${pad.left + pW / 2}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--text-muted)">完整训练耗时（分钟）→</text>`;
+        svg += `</svg>`;
+        wrap.innerHTML = svg;
+      }
+
+      /* ============================================================
+         8. 动态内联 SVG：基准 3 单张生图延迟柱状图
+         ============================================================ */
+      function renderB3Svg() {
+        const wrap = document.getElementById("b3SvgWrap");
+        const m = MODELS.find(x => x.id === state.b3ChartModel);
+        document.getElementById("b3ChartTitle").textContent = `${m.name} 单张生图延迟对比（秒/张，越短越快）`;
+
+        const rows = GPUS.map(g => ({ gpu: g, ...getB3(g.id, m.id) })).sort((a, b) => a.s - b.s);
+        const W = 820, rowH = 32, pad = { top: 10, right: 90, bottom: 14, left: 130 };
+        const H = pad.top + pad.bottom + rows.length * rowH;
+        const pW = W - pad.left - pad.right;
+        const maxS = Math.max(...rows.map(r => r.s)) * 1.05;
+
+        let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="单张生图延迟柱状图">`;
+        rows.forEach((r, i) => {
+          const y = pad.top + i * rowH;
+          const bw = Math.max(6, (r.s / maxS) * pW);
+          svg += `<g>
+            <text x="${pad.left - 10}" y="${y + 20}" text-anchor="end" font-size="11.5" font-weight="700" fill="var(--text-secondary)">${r.gpu.name}</text>
+            <rect x="${pad.left}" y="${y + 6}" width="${pW}" height="18" rx="5" fill="var(--surface-subtle)" />
+            <rect x="${pad.left}" y="${y + 6}" width="${bw.toFixed(1)}" height="18" rx="5" fill="${r.isOverflow ? "var(--rose)" : r.gpu.color}" />
+            <text x="${pad.left + bw + 8}" y="${y + 19}" font-size="11.5" font-weight="700" fill="var(--text)" class="tabular">${r.display}</text>
+          </g>`;
+        });
+        svg += `</svg>`;
+        wrap.innerHTML = svg;
+      }
+
+      /* ============================================================
+         9. 全页重绘与事件绑定
+         ============================================================ */
+      function renderAll() {
+        document.getElementById("b1StateBadge").textContent =
+          `当前：${state.epochs} Epoch (${state.epochs * 250} 步) · 固定开销 ${state.overheadMin} 分钟`;
+        document.getElementById("b2StateBadge").textContent =
+          `固定开销 ${state.overheadMin} 分钟${state.animaCompile ? " · Anima 已开 torch.compile" : ""}${state.smallAnima ? " · Anima 750 步模式" : ""}`;
+        document.getElementById("animaStepsCell").innerHTML = state.smallAnima
+          ? `<strong>750 步</strong>（小角色集模式，已减半）`
+          : `<strong>1,500 步</strong>（6 Epochs；小角色集 750 步减半）`;
+
+        renderPK();
+        renderCostTimeTable("tableB1", getB1);
+        renderCostTimeTable("tableB2", getB2);
+        renderParetoSvg();
+        renderB3Table();
+        renderB3Svg();
+        renderCostTimeTable("tableB4", getB4, { showPerImg: true });
+      }
+
+      // 初始化 PK 下拉框
+      function initPkSelects() {
+        const opts = GPUS.map(g => `<option value="${g.id}">${g.name} (${g.vram})</option>`).join("");
+        const selA = document.getElementById("pkCardA");
+        const selB = document.getElementById("pkCardB");
+        selA.innerHTML = opts;
+        selB.innerHTML = opts;
+        selA.value = state.pkCardA;
+        selB.value = state.pkCardB;
+        selA.addEventListener("change", e => { state.pkCardA = e.target.value; renderPK(); });
+        selB.addEventListener("change", e => { state.pkCardB = e.target.value; renderPK(); });
+      }
+
+      // 分段按钮绑定辅助函数
+      function bindSegmented(id, dataAttr, onSelect) {
+        document.querySelectorAll(`#${id} .seg-btn`).forEach(btn => {
+          btn.addEventListener("click", () => {
+            document.querySelectorAll(`#${id} .seg-btn`).forEach(b => b.classList.remove("active"));
+            btn.classList.add("active");
+            onSelect(btn.dataset[dataAttr]);
+          });
+        });
+      }
+
+      bindSegmented("billingSeg", "billing", val => { state.billing = val; renderAll(); });
+      bindSegmented("pkModelSeg", "model", val => { state.pkModel = val; renderPK(); });
+      bindSegmented("epochSeg", "epochs", val => { state.epochs = Number(val); renderAll(); });
+      bindSegmented("paretoModelSeg", "model", val => { state.paretoModel = val; renderParetoSvg(); });
+      bindSegmented("b3ModelSeg", "model", val => { state.b3ChartModel = val; renderB3Svg(); });
+      bindSegmented("batchCountSeg", "count", val => { state.batchCount = Number(val); renderAll(); });
+
+      document.getElementById("input4080Price").addEventListener("input", e => {
+        const v = parseFloat(e.target.value);
+        if (isFinite(v) && v > 0) {
+          state.custom4080Price = v;
+          state.custom4080Touched = true;
+          renderAll();
+        }
+      });
+
+      document.getElementById("baselineSelect").addEventListener("change", e => {
+        state.baselineGpu = e.target.value;
+        renderAll();
+      });
+
+      document.getElementById("chkCompile").addEventListener("change", e => {
+        state.animaCompile = e.target.checked;
+        document.getElementById("lblCompile").classList.toggle("active", state.animaCompile);
+        renderAll();
+      });
+
+      document.getElementById("chkTurbo").addEventListener("change", e => {
+        state.animaTurbo = e.target.checked;
+        document.getElementById("lblTurbo").classList.toggle("active", state.animaTurbo);
+        renderAll();
+      });
+
+      document.getElementById("overheadSlider").addEventListener("input", e => {
+        state.overheadMin = Number(e.target.value);
+        document.getElementById("overheadVal").textContent = `${state.overheadMin} 分钟`;
+        renderAll();
+      });
+
+      document.getElementById("btnSmallAnima").addEventListener("click", e => {
+        state.smallAnima = !state.smallAnima;
+        e.target.textContent = `Anima 小角色集 (750 步)：${state.smallAnima ? "开" : "关"}`;
+        e.target.classList.toggle("primary", state.smallAnima);
+        renderAll();
+      });
+
+      // 一键复制 Anima 推荐参数（使用 execCommand 兼容 iFrame 沙箱）
+      document.getElementById("btnCopyAnima").addEventListener("click", () => {
+        const text = [
+          "=== Anima 2B (CircleStone Labs) 推荐 LoRA 训练参数 ===",
+          "分辨率与分桶: 1024x1024 (多分辨率 bucket)",
+          "精度: mixed_precision = bf16",
+          "Rank / Alpha: 32 / 16 (或 32 / 32)",
+          "Global Batch Size: 4 (作者明确建议，更大收益递减)",
+          "学习率: DiT = 2e-5 (小集可试 5e-5), llm_adapter_lr = 0",
+          "优化器: AdamW (betas=[0.9, 0.99]) 或 AdamW8bit",
+          "专属参数: timestep_sampling=shift, discrete_flow_shift=1.5, sigmoid_scale=1.2",
+          "推荐总步数: 1,500 步 (6 Epochs；小角色集可减半至 750 步)"
+        ].join("\n");
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand("copy");
+          showToast("已复制 Anima 推荐训练参数清单");
+        } catch (err) {
+          showToast("复制失败，请手动选中表格内容");
+        }
+        ta.remove();
+      });
+
+      document.getElementById("btnTheme").addEventListener("click", e => {
+        const html = document.documentElement;
+        const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        html.setAttribute("data-theme", next);
+        e.target.textContent = next === "dark" ? "☀️ 浅色主题" : "🌙 深色主题";
+      });
+
+      document.getElementById("btnPrint").addEventListener("click", () => window.print());
+
+      document.getElementById("btnExport").addEventListener("click", () => {
+        const htmlContent = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+        const blob = new Blob([htmlContent], { type: "text/html;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "bf16_4benchmarks_report.html";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast("已导出 bf16_4benchmarks_report.html");
+      });
+
+      // 启动初始化
+      initPkSelects();
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
