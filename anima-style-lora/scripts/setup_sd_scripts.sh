@@ -95,7 +95,8 @@ if [[ ! -f "$SD_SCRIPTS_DIR/anima_train_network.py" ]]; then
 fi
 
 echo "[setup] installing sd-scripts Python dependencies (uses the active Python environment)"
-"$PYTHON_BIN" -m pip install --disable-pip-version-check -r "$SD_SCRIPTS_DIR/requirements.txt"
+# requirements.txt ends with `-e .` (self-install), so pip MUST run from the sd-scripts dir.
+( cd "$SD_SCRIPTS_DIR" && "$PYTHON_BIN" -m pip install --disable-pip-version-check -r requirements.txt )
 
 echo "[setup] verifying imports"
 "$PYTHON_BIN" - <<'PY'

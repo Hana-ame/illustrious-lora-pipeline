@@ -34,6 +34,7 @@ STATE_DIR="$OUTPUT_DIR/${OUTPUT_NAME}-state"
 STATE_PREV="${STATE_DIR}.prev"
 FINAL_UNNUM="$OUTPUT_DIR/${OUTPUT_NAME}.safetensors"
 PROMPTS_FILE="$PROJECT_DIR/configs/eval_prompts.txt"
+BASELINE_PROMPTS_FILE="${EVAL_BASELINE_PROMPTS:-$PROJECT_DIR/configs/eval_baseline_prompts.txt}"
 PYTHON_BIN="${PYTHON_BIN:-python}"
 CHECK_DIR="$PROJECT_DIR/scripts/check_dir_complete.py"
 CHECK_ARTIFACT="$PROJECT_DIR/scripts/check_epoch_artifact.py"
@@ -161,16 +162,18 @@ fi
 
 if [[ "${SKIP_BASELINE:-0}" != "1" ]]; then
   base_dir="$SAMPLES_ROOT/epoch_00_baseline"
-  if dir_ok "$base_dir"; then
+  # Baseline (vanilla base model, no LoRA) must NOT contain the LoRA trigger token:
+  # same scenes/seeds/params as eval_prompts.txt minus the trigger (eval_baseline_prompts.txt).
+  if "$PYTHON_BIN" "$CHECK_DIR" "$base_dir" --prompts "$BASELINE_PROMPTS_FILE" --quiet >/dev/null 2>&1 9>&-; then
     log "[resume] baseline complete, skip: $base_dir"
   else
     if [[ -d "$base_dir" ]]; then
       log "[resume] baseline incomplete, cleaning: $base_dir"
       rm -rf -- "$base_dir"
     fi
-    log "[orchestrate] generating epoch 00 baseline (base model, no LoRA)"
-    bash "$PROJECT_DIR/scripts/generate_anima_samples.sh" "$base_dir" 9>&-
-    if ! dir_ok "$base_dir"; then
+    log "[orchestrate] generating epoch 00 baseline (base model, no LoRA, no trigger) prompts=$BASELINE_PROMPTS_FILE"
+    EVAL_PROMPTS="$BASELINE_PROMPTS_FILE" bash "$PROJECT_DIR/scripts/generate_anima_samples.sh" "$base_dir" 9>&-
+    if ! "$PYTHON_BIN" "$CHECK_DIR" "$base_dir" --prompts "$BASELINE_PROMPTS_FILE" --quiet >/dev/null 2>&1 9>&-; then
       log "[orchestrate] ERROR: baseline generation incomplete: $base_dir"
       exit 8
     fi

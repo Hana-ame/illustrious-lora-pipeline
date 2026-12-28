@@ -1,10 +1,16 @@
-# Legacy compatibility alias; canonical full prompt table is configs/eval_prompts.txt.
-# The 10-epoch Cartesian sweep uses all 8 prompt/seed lines for every weight (0.2..1.2).
-tsukiyo_style, 1girl, solo, upper body, long pink hair, blue eyes, white dress, soft pastel colors, cherry blossoms, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1101
-tsukiyo_style, 1girl, solo, upper body, long pink hair, blue eyes, white dress, soft pastel colors, cherry blossoms, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1102
-tsukiyo_style, 1girl, solo, school uniform, sitting by classroom window, afternoon sunlight, gentle smile, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1201
-tsukiyo_style, 1girl, solo, school uniform, sitting by classroom window, afternoon sunlight, gentle smile, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1202
-tsukiyo_style, 1girl, solo, cat ears, holding a cup, cozy cafe, warm lighting, soft colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1301
-tsukiyo_style, 1girl, solo, cat ears, holding a cup, cozy cafe, warm lighting, soft colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1302
-tsukiyo_style, 1girl, solo, summer festival, yukata, night sky, fireworks, soft pastel colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1401
-tsukiyo_style, 1girl, solo, summer festival, yukata, night sky, fireworks, soft pastel colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 1402
+# Fixed full-prompt table for epoch 0-10 full Cartesian evaluation (12-prompt set, replaced 2026-12-28).
+# Format of anima_minimal_inference.py --from_file:
+#   prompt text --w WIDTH --h HEIGHT --d SEED --s STEPS --g GUIDANCE --fs FLOW_SHIFT
+# Keep the prompt order and seeds unchanged across every epoch and every LoRA weight.
+masterpiece, best quality, score_7, safe, tsukiyo_style, 1girl, solo, upper body, long pink hair, blue eyes, white dress, soft pastel colors, cherry blossoms, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 2101
+masterpiece, best quality, score_7, safe, tsukiyo_style, 1girl, solo, school uniform, sitting by classroom window, afternoon sunlight, gentle smile, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 2102
+masterpiece, best quality, score_7, safe, tsukiyo_style, 1girl, solo, cat ears, holding a cup, cozy cafe, warm lighting, soft colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 2103
+masterpiece, best quality, score_7, safe, tsukiyo_style, 1girl, solo, summer festival, yukata, night sky, fireworks, soft pastel colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 2104
+masterpiece, best quality, score_7, safe, tsukiyo_style, 1girl, solo, transparent umbrella, rain, wet street, reflections, blue tones, looking at viewer, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 2105
+masterpiece, best quality, score_7, safe, tsukiyo_style, 1girl, solo, long black hair, reading a book, library, warm lamp light, wooden shelves, dust motes, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 2106
+masterpiece, best quality, score_7, safe, tsukiyo_style, 1girl, solo, white sundress, straw hat, beach, ocean, blue sky, wind, summer, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 2107
+masterpiece, best quality, score_7, safe, tsukiyo_style, 1girl, solo, short hair, hoodie, city night, neon lights, looking back, bokeh, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 2108
+masterpiece, best quality, score_7, safe, tsukiyo_style, 1girl, solo, kimono, snow, winter, red umbrella, shrine, falling snow, soft light, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 2109
+masterpiece, best quality, score_7, safe, tsukiyo_style, 1girl, solo, school uniform, bicycle, sunset, roadside, wind in hair, warm colors, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 2110
+masterpiece, best quality, score_7, safe, tsukiyo_style, 1girl, solo, white dress, lying on grass, starry sky, milky way, night, soft glow, detailed background --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 2111
+masterpiece, best quality, score_7, safe, tsukiyo_style, 1girl, solo, silver hair, blue eyes, long coat, standing on a rooftop at dusk. Wind blows her hair and coat as city lights begin to glow below. Cinematic lighting, detailed background, soft colors. --w 832 --h 1216 --s 30 --g 4.5 --fs 5.0 --d 2112
