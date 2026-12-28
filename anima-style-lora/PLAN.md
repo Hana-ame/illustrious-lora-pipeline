@@ -34,7 +34,7 @@
 ## 2.2 打包
 
 - 使用 gz 或 7z 加密；加密数据集 tsukiyo_dataset_encrypted.7z（约 1.28GB）已上传到 AutoDL 文件存储根目录。
-- 尝试 LUKS + Loop 设备：已做 128MB LUKS2 镜像（27 张），本地/自控环境用；AutoDL 上不解锁、不并入。
+- 尝试 LUKS + Loop 设备：已做 128MB LUKS2 镜像（27 张），本地/自控环境用；AutoDL 上不并入。
 - 远端只保留数据/模型/备份：核心三模型 + `tsukiyo_dataset_encrypted.7z` + `SHA256SUMS.txt`；**文件存储不放任何代码包**（旧代码包已全部删除），代码直接 GitHub clone。
 
 # 3. 环境准备
