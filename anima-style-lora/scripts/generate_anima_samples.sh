@@ -40,7 +40,7 @@ ARGS=(
   --infer_steps 30
   --guidance_scale 4.5
   --flow_shift 5.0
-  --negative_prompt "lowres, bad anatomy, bad hands, text, watermark, signature"
+  --negative_prompt "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration, lowres, bad anatomy, bad hands, text, watermark, signature"
   --attn_mode "${ATTN_MODE:-torch}"
 )
 if [[ -n "$LORA_WEIGHT" ]]; then

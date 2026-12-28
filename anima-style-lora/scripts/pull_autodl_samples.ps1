@@ -16,16 +16,17 @@ Log "puller start interval=${IntervalSec}s"
 
 while ($true) {
   try {
-    $lines = & ssh -p $Port -o StrictHostKeyChecking=no -o ConnectTimeout=10 $Remote "cd $RemoteRoot 2>/dev/null && find . -type f -printf '%p|%s\n' | sort" 2>$null
+    $lines = & ssh -p $Port -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 $Remote "cd $RemoteRoot 2>/dev/null && find . -type f -printf '%p|%s\n' | sort" 2>$null
     foreach ($line in $lines) {
       if ($line -notmatch '^\./(.+)\|(\d+)\s*$') { continue }
       $rel = $Matches[1]
       $size = [int64]$Matches[2]
+      if ($rel -match 'eval_5seed\.log$') { continue }  # growing log, not a sample image; re-synced every loop otherwise
       $dest = Join-Path $LocalRoot ($rel -replace '/', '\')
       if ((Test-Path -LiteralPath $dest) -and ((Get-Item -LiteralPath $dest).Length -eq $size)) { continue }
       $dir = Split-Path -Parent $dest
       New-Item -ItemType Directory -Force -Path $dir | Out-Null
-      & scp -q -P $Port -o StrictHostKeyChecking=no -o ConnectTimeout=10 ("${Remote}:$RemoteRoot/$rel") $dest 2>$null
+      & scp -q -P $Port -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 ("${Remote}:$RemoteRoot/$rel") $dest 2>$null
       if (Test-Path -LiteralPath $dest) {
         Log "downloaded $rel ($((Get-Item -LiteralPath $dest).Length) bytes)"
       } else {

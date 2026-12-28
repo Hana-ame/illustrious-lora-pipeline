@@ -18,3 +18,5 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .DS_Store
+# 对话 trace（含敏感信息，仅本地保留，不入 GitHub）
+anima-style-lora/traces/
