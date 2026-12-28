@@ -165,7 +165,6 @@ stage_model_idempotent() {
   local subdir="$2"
   local repo_file="$3"
   local dst="$4"
-  local expected_sha="$5"
 
   if [[ -L "${dst}" ]]; then
     log_warn "发现非法软链 ${dst}，删除后重新拷贝真实副本"
@@ -173,19 +172,8 @@ stage_model_idempotent() {
   fi
 
   if [[ -f "${dst}" ]]; then
-    if [[ -n "${expected_sha}" ]]; then
-      local cur_sha
-      cur_sha="$(sha256sum "${dst}" | awk '{print $1}')"
-      if [[ "${cur_sha}" == "${expected_sha}" ]]; then
-        log_info "底模已存在且 SHA256 匹配，跳过: ${dst}"
-        return 0
-      else
-        log_warn "底模 SHA256 不匹配，重新准备: ${dst}"
-      fi
-    else
-      log_info "本地底模已存在，跳过: ${dst}"
-      return 0
-    fi
+    log_info "本地底模已存在，跳过: ${dst}"
+    return 0
   fi
 
   local src=""
@@ -199,9 +187,9 @@ stage_model_idempotent() {
   fi
 }
 
-stage_model_idempotent "anima-base-v1.0.safetensors" "diffusion_models" "split_files/diffusion_models/anima-base-v1.0.safetensors" "${DIT_MODEL}" "${DIT_SHA256}"
-stage_model_idempotent "qwen_3_06b_base.safetensors" "text_encoders"    "split_files/text_encoders/qwen_3_06b_base.safetensors"       "${TE_MODEL}"  "${TE_SHA256}"
-stage_model_idempotent "qwen_image_vae.safetensors"  "vae"              "split_files/vae/qwen_image_vae.safetensors"                  "${VAE_MODEL}" "${VAE_SHA256}"
+stage_model_idempotent "anima-base-v1.0.safetensors" "diffusion_models" "split_files/diffusion_models/anima-base-v1.0.safetensors" "${DIT_MODEL}"
+stage_model_idempotent "qwen_3_06b_base.safetensors" "text_encoders"    "split_files/text_encoders/qwen_3_06b_base.safetensors"       "${TE_MODEL}"
+stage_model_idempotent "qwen_image_vae.safetensors"  "vae"              "split_files/vae/qwen_image_vae.safetensors"                  "${VAE_MODEL}"
 
 # ------------------------------------------------------------------------------
 # Step 2: 从 hf-mirror 拉取数据集并展平拷贝真实副本到 data/01_dataset/

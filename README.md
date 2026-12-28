@@ -21,7 +21,7 @@ anima-style-lora/
     ├── resident_eval.py               # 单进程全显存常驻评测器（低秩热切 LoRA + 同 prompt 零补零合批）
     ├── build_grids.py                 # 增量/全量对比拼图生成器
     ├── 01_stage_to_tmp.sh             # 从 hf-mirror 拉取数据集与缺失底模（优先复用 /root/models 或 /root/autodl-fs）
-    ├── 02_preflight_check.sh          # 零软链 + realpath + SHA256 + 图片与字幕强校验
+    ├── 02_preflight_check.sh          # 零软链 + realpath + 图片与字幕强校验
     ├── 03_build_cache.sh              # 一次性构建 Latent + TE 磁盘 .npz 缓存
     ├── 04_train_rank32.sh             # Rank 32 (alpha=32) 单进程 10 epoch 常驻训练
     ├── 04_train_rank64.sh             # Rank 64 (alpha=32) 单进程 10 epoch 常驻训练

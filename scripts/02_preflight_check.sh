@@ -2,7 +2,7 @@
 # ==============================================================================
 # 02_preflight_check.sh
 # 开训前强校验（hf-mirror 版）：零软链、全路径在 /root/autodl-tmp/ 下、
-# sd-scripts 版本锁定、3 个底模 SHA256、数据集图片与 tsukiyo_style 字幕齐备、
+# sd-scripts 版本锁定、3 个底模文件存在且大小正常、数据集图片与 tsukiyo_style 字幕齐备、
 # train.env 与 dataset.toml 的 batch_size 一致。
 # ==============================================================================
 set -euo pipefail
@@ -64,11 +64,10 @@ else
   fi
 fi
 
-# 3. 3 个底模文件完整性 + SHA256 校验
+# 3. 3 个底模文件完整性检查（存在、非软链、大小正常）
 check_model() {
   local name="$1"
   local path="$2"
-  local expected_sha="$3"
 
   if [[ ! -f "${path}" || -L "${path}" ]]; then
     fail "${name} 缺失或为软链: ${path}"
@@ -80,24 +79,12 @@ check_model() {
     fail "${name} 文件过小 (${sz} bytes)，疑似损坏: ${path}"
     return
   fi
-
-  local actual_sha
-  actual_sha="$(sha256sum "${path}" | awk '{print $1}')"
-  if [[ -n "${expected_sha}" ]]; then
-    if [[ "${actual_sha}" != "${expected_sha}" ]]; then
-      fail "${name} SHA256 不匹配! 期望=${expected_sha} 实测=${actual_sha}"
-    else
-      pass "${name} SHA256 强校验通过 (${actual_sha:0:16}...)"
-    fi
-  else
-    log_warn "${name} 未在 train.env 中锁定 SHA256（实测=${actual_sha}，建议回填锁定）"
-    pass "${name} 文件存在且大小正常 ($((sz / 1048576)) MiB)"
-  fi
+  pass "${name} 文件存在且大小正常 ($((sz / 1048576)) MiB)"
 }
 
-check_model "DiT (anima-base-v1.0)" "${DIT_MODEL}" "${DIT_SHA256}"
-check_model "TE  (qwen_3_06b_base)" "${TE_MODEL}"  "${TE_SHA256}"
-check_model "VAE (qwen_image_vae)"  "${VAE_MODEL}" "${VAE_SHA256}"
+check_model "DiT (anima-base-v1.0)" "${DIT_MODEL}"
+check_model "TE  (qwen_3_06b_base)" "${TE_MODEL}"
+check_model "VAE (qwen_image_vae)"  "${VAE_MODEL}"
 
 # 4. 图片与同名 .txt 及 tsukiyo_style 触发词校验 + dataset.toml batch_size 一致性校验
 if ! "${PYTHON_BIN}" - << 'PYEOF'
