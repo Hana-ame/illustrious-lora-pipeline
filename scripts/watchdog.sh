@@ -10,8 +10,8 @@
 #   WATCHDOG_RANK=${WATCHDOG_RANK:-32}            # 32 或 64
 #   WATCHDOG_STAGES="04 05fast"                  # 默认全链
 #   WATCHDOG_ARCHIVE_ARGS="--skip-hf --shutdown" # 追加给 08_archive_to_remote.sh 的参数
-#   WATCHDOG_MIN_TRAIN_SECONDS=${WATCHDOG_MIN_TRAIN_SECONDS:-600} # 训练时长下限
-#   WATCHDOG_MIN_OPT_STEPS=${WATCHDOG_MIN_OPT_STEPS:-400}         # 优化步数下限
+#   WATCHDOG_MIN_TRAIN_SECONDS=${WATCHDOG_MIN_TRAIN_SECONDS:-1200} # 训练时长下限（1620 步约 25-30 分钟）
+#   WATCHDOG_MIN_OPT_STEPS=${WATCHDOG_MIN_OPT_STEPS:-1500}         # 优化步数下限（V3 预期 1620）
 # ==============================================================================
 set -uo pipefail
 export PATH=/root/miniconda3/bin:$PATH
@@ -29,7 +29,7 @@ fi
 
 STAGES_STR="${WATCHDOG_STAGES:-04 05fast 05 06 07 08}"
 ARCHIVE_ARGS_STR="${WATCHDOG_ARCHIVE_ARGS:-}"
-# 5seed 默认 epoch=MAX_TRAIN_EPOCHS, weight=1.0；需要自定义可直接修改 WATCHDOG_STAGES 对应参数
+# 5seed 默认 epoch=MAX_TRAIN_EPOCHS(20=1620步), weight=1.0；需要自定义可直接修改 WATCHDOG_STAGES 对应参数
 FIVE_SEED_EPOCH="${WATCHDOG_5SEED_EPOCH:-${MAX_TRAIN_EPOCHS}}"
 FIVE_SEED_WEIGHT="${WATCHDOG_5SEED_WEIGHT:-1.0}"
 
@@ -39,8 +39,8 @@ ALERT="${WORK_ROOT}/ALERT.txt"
 INVESTIGATION_LIST="${WORK_ROOT}/watchdog_investigation_list.txt"
 LAST_STAGE_LOG="${WORK_ROOT}/.watchdog_last_stage.log"
 LOCK="${WORK_ROOT}/.watchdog.pid"
-MIN_TRAIN_SECONDS="${WATCHDOG_MIN_TRAIN_SECONDS:-600}"
-MIN_OPT_STEPS="${WATCHDOG_MIN_OPT_STEPS:-400}"
+MIN_TRAIN_SECONDS="${WATCHDOG_MIN_TRAIN_SECONDS:-1200}"
+MIN_OPT_STEPS="${WATCHDOG_MIN_OPT_STEPS:-1500}"
 LAST_STAGE_SECONDS=0
 touch "${RUN_LOG}"
 

@@ -18,9 +18,11 @@ mkdir -p "${SAMPLES_DIR}"
 
 # shellcheck disable=SC2206
 WEIGHT_ARR=(${EVAL_WEIGHTS})
-EPOCHS_SEQ=($(seq 1 "${MAX_TRAIN_EPOCHS}"))
+CHECKPOINT_EPOCHS="${CHECKPOINT_EPOCHS:-10 20}"
+# shellcheck disable=SC2206
+EPOCHS_SEQ=(${CHECKPOINT_EPOCHS})
 
-log_info "=== [05] 启动 Rank ${RANK} 单进程常驻显存评测 (baseline + ${MAX_TRAIN_EPOCHS} epochs x [${EVAL_WEIGHTS}]) ==="
+log_info "=== [05] 启动 Rank ${RANK} 单进程常驻显存评测 (baseline + checkpoints [${CHECKPOINT_EPOCHS}] x [${EVAL_WEIGHTS}]) ==="
 "${PYTHON_BIN}" "${SCRIPT_DIR}/resident_eval.py" \
   --mode grid \
   --sd_scripts_dir "${SD_SCRIPTS_DIR}" \

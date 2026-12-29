@@ -3,7 +3,7 @@
 set -euo pipefail
 
 RANK="$1"
-TARGET_EPOCH="${2:-${MAX_TRAIN_EPOCHS:-10}}"
+TARGET_EPOCH="${2:-${MAX_TRAIN_EPOCHS:-20}}"
 TARGET_WEIGHT="${3:-1.0}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

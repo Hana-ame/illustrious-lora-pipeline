@@ -4,7 +4,7 @@
 # 为指定 rank 增量或全量生成每 epoch 对比拼图与跨 epoch 总览图
 # 用法:
 #   bash scripts/06_build_grids.sh 32              # 全量生成（跳过已存在）+ 总览图
-#   bash scripts/06_build_grids.sh 32 --epoch 5    # 仅增量生成 epoch 5 对比拼图
+#   bash scripts/06_build_grids.sh 32 --epoch 10   # 仅增量生成 epoch 10 对比拼图
 #   bash scripts/06_build_grids.sh 64 --force      # 强制重建全部拼图
 # ==============================================================================
 set -euo pipefail

@@ -2,7 +2,7 @@
 """
 build_grids.py — 增量/全量对比拼图生成器（保持原图宽高比，绝不压扁竖图）
 - 每 epoch 对比拼图：行=12 条 prompt，列=[Baseline, w=0.8, w=1.0, w=1.2]
-- 跨 epoch 总览拼图：行=12 条 prompt，列=[Baseline, ep01..ep10]（默认取 w=1.0）
+- 跨 epoch 总览拼图：行=12 条 prompt，列=[Baseline, epoch 10/20 等已保存 checkpoint]（默认取 w=1.0）
 支持 --epoch N 增量只拼单轮，告别 O(N^2) 重复拼图。
 """
 import argparse
@@ -115,7 +115,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--weights", type=float, nargs="+", default=[0.8, 1.0, 1.2])
     p.add_argument("--overview_weight", type=float, default=1.0)
     p.add_argument("--epoch", type=int, default=None, help="仅增量生成指定 epoch 的拼图")
-    p.add_argument("--max_epochs", type=int, default=10)
+    p.add_argument("--max_epochs", type=int, default=20)
     p.add_argument("--cell_size", type=int, default=384, help="每格目标宽度，高度按原图宽高比自动计算")
     p.add_argument("--force", action="store_true", default=False)
     return p.parse_args()

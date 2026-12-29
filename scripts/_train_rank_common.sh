@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # 阶段 A：训练常驻公共逻辑（由 04_train_rank32.sh / 04_train_rank64.sh 调用）
-# 单进程一次训满 10 epoch，保留 -000001..-000010 全部 10 份 BF16 LoRA，支持断点续训
+# 单进程一次训满 20 epoch；只在 epoch 10（810 步）与 epoch 20（1620 步）保存 LoRA，
+# 不保存中间过程（无中间 epoch 权重、无 -state 断点目录）
 # ==============================================================================
 set -euo pipefail
 
@@ -13,7 +14,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/_common.sh"
 
-AUTO_RESUME="${AUTO_RESUME:-1}"
+EXPECTED_EPOCHS_STR="${CHECKPOINT_EPOCHS:-10 20}"
 EXTRA_ARGS=("$@")
 
 # 1. Preflight 强校验兜底
@@ -42,22 +43,45 @@ OUTPUT_NAME="${LORA_PREFIX}_r${RANK}"
 FINAL_EPOCH_TAG="$(printf '%06d' "${MAX_TRAIN_EPOCHS}")"
 FINAL_LORA="${OUT_LORA_DIR}/${OUTPUT_NAME}-${FINAL_EPOCH_TAG}.safetensors"
 
+validate_and_clean_lora() {
+  local ep ep_file missing=0 f bn expected_bn keep
+  for ep in ${EXPECTED_EPOCHS_STR}; do
+    ep_file="${OUT_LORA_DIR}/${OUTPUT_NAME}-$(printf '%06d' "${ep}").safetensors"
+    if [[ ! -f "${ep_file}" ]]; then
+      log_error "缺少目标 checkpoint 权重: ${ep_file}"
+      missing=$((missing + 1))
+    fi
+  done
+  if [[ "${missing}" -gt 0 ]]; then
+    log_error "Rank ${RANK} 目标 LoRA 不完整（缺失 ${missing} 份）！"
+    return 1
+  fi
+  # 清理非目标中间 LoRA，保证目录里只留目标两份
+  for f in "${OUT_LORA_DIR}"/*.safetensors; do
+    [[ -f "${f}" ]] || continue
+    bn="$(basename "${f}")"
+    keep=0
+    for ep in ${EXPECTED_EPOCHS_STR}; do
+      expected_bn="${OUTPUT_NAME}-$(printf '%06d' "${ep}").safetensors"
+      [[ "${bn}" == "${expected_bn}" ]] && keep=1
+    done
+    if [[ "${keep}" -eq 0 ]]; then
+      log_warn "清理非目标中间 LoRA: ${f}"
+      rm -f "${f}"
+    fi
+  done
+  # 清理历史残留的优化器断点目录（本版本不再保存 state）
+  find "${OUT_LORA_DIR}" -maxdepth 1 -type d -name "${OUTPUT_NAME}-*-state" -exec rm -rf {} + 2>/dev/null || true
+  log_info "目标 LoRA 校验通过，仅保留 epoch: ${EXPECTED_EPOCHS_STR}"
+}
+
 if [[ -f "${FINAL_LORA}" ]]; then
   log_info "Rank ${RANK} 最终 epoch LoRA 已存在 (${FINAL_LORA})，跳过训练。如需重训请先移走旧文件。"
+  validate_and_clean_lora
   exit 0
 fi
 
-# 4. 检测是否需要从 -state 断点续训
-RESUME_ARGS=()
-if [[ "${AUTO_RESUME}" == "1" ]]; then
-  LATEST_STATE="$(find "${OUT_LORA_DIR}" -maxdepth 1 -type d -name "${OUTPUT_NAME}-*-state" | sort | tail -n 1 || true)"
-  if [[ -n "${LATEST_STATE}" && -d "${LATEST_STATE}" ]]; then
-    log_info "检测到训练断点，自动续训: ${LATEST_STATE}"
-    RESUME_ARGS=(--resume "${LATEST_STATE}")
-  fi
-fi
-
-# 5. 可选部分 gradient checkpointing 提速与 warmup 参数
+# 4. 可选部分 gradient checkpointing 提速与 warmup 参数
 GC_SKIP_ARGS=()
 if [[ "${GRADIENT_CHECKPOINTING_SKIP_BLOCKS:-0}" -gt 0 ]]; then
   GC_SKIP_ARGS=(--gradient_checkpointing_skip_blocks "${GRADIENT_CHECKPOINTING_SKIP_BLOCKS}")
@@ -96,7 +120,6 @@ log_info "输出目录: ${OUT_LORA_DIR}"
   --discrete_flow_shift="${DISCRETE_FLOW_SHIFT}" \
   --max_train_epochs="${MAX_TRAIN_EPOCHS}" \
   --save_every_n_epochs="${SAVE_EVERY_N_EPOCHS}" \
-  --save_state \
   --mixed_precision="${MIXED_PRECISION}" \
   --attn_mode="${ATTN_MODE}" \
   --gradient_checkpointing \
@@ -111,7 +134,6 @@ log_info "输出目录: ${OUT_LORA_DIR}"
   --seed="${TRAIN_SEED}" \
   --logging_dir="${LOG_DIR}" \
   --log_prefix="rank_${RANK}_" \
-  ${RESUME_ARGS[@]+"${RESUME_ARGS[@]}"} \
   ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
 
 # 6. 统一最后一轮编号命名（mv 替代 cp，避免 08 步把第 10 轮归档两遍）
@@ -125,19 +147,7 @@ if [[ -f "${UNNUMBERED_FINAL}" ]]; then
   fi
 fi
 
-# 7. 校验 10 份独立编号 LoRA 全部留档
-MISSING=0
-for ep in $(seq 1 "${MAX_TRAIN_EPOCHS}"); do
-  ep_file="${OUT_LORA_DIR}/${OUTPUT_NAME}-$(printf '%06d' "${ep}").safetensors"
-  if [[ ! -f "${ep_file}" ]]; then
-    log_error "缺少 epoch ${ep} 权重文件: ${ep_file}"
-    MISSING=$((MISSING + 1))
-  fi
-done
+# 7. 校验目标 checkpoint 是否齐全，并清理非目标中间过程
+validate_and_clean_lora
 
-if [[ "${MISSING}" -gt 0 ]]; then
-  log_error "Rank ${RANK} 权重留档不完整（缺失 ${MISSING} 份）！"
-  exit 1
-fi
-
-log_info "=== [04] Rank ${RANK} 训练完成，全部 ${MAX_TRAIN_EPOCHS} 份独立编号 LoRA 已留档 ==="
+log_info "=== [04] Rank ${RANK} 训练完成，仅保留 epoch ${EXPECTED_EPOCHS_STR} 两份目标 LoRA ==="

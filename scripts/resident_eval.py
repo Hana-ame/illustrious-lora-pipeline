@@ -5,7 +5,7 @@ resident_eval.py — 单进程全显存常驻 Anima LoRA 评测器
 核心机制（阶段 B）：
 1. 文本编码只算 1 次：启动时加载 Qwen3-0.6B TE，一次性把所有 eval_prompts、
    eval_baseline_prompts 与 negative_prompt 的 cross-attention embedding 全部
-   编码并缓存到 CPU 内存，随即彻底卸载释放 TE（372 张图零重复文本编码）。
+   编码并缓存到 CPU 内存，随即彻底卸载释放 TE（默认 84 张图零重复文本编码）。
 2. DiT + VAE 全程常驻显存：DiT (~4.2GB BF16) 与 2D Qwen-Image VAE (~0.5GB BF16)
    全程仅加载 1 次，31 次进程冷启归零。
 3. 低秩常驻 + 零漂移热切 LoRA：
@@ -19,7 +19,7 @@ resident_eval.py — 单进程全显存常驻 Anima LoRA 评测器
    - 出完一张立刻原子写盘（.tmp.png -> .png），已存在文件自动跳过。
 
 支持两种模式：
-- --mode grid  : 常规评测（epoch_00_baseline 12 张 + epoch 1..10 × 0.8/1.0/1.2 = 372 张）
+- --mode grid  : 常规评测（epoch_00_baseline 12 张 + epoch 10/20 × 0.8/1.0/1.2 = 84 张）
 - --mode 5seed : 独立 5-seed 评测（60 组无触发词 base vs 指定 epoch/weight LoRA = 120 张）
 """
 import argparse
@@ -502,10 +502,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--output_dir", type=str, required=True)
     p.add_argument("--eval_prompts", type=str, required=True)
     p.add_argument("--baseline_prompts", type=str, default=None)
-    p.add_argument("--epochs", type=int, nargs="+", default=list(range(1, 11)))
+    p.add_argument("--epochs", type=int, nargs="+", default=[10, 20])
     p.add_argument("--weights", type=float, nargs="+", default=[0.8, 1.0, 1.2])
     # 5seed 模式专用参数
-    p.add_argument("--target_epoch", type=int, default=10)
+    p.add_argument("--target_epoch", type=int, default=20)
     p.add_argument("--target_weight", type=float, default=1.0)
     # 推理超参（Anima 推荐默认值）
     p.add_argument("--infer_batch_size", type=int, default=2)

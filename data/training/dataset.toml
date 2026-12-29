@@ -1,6 +1,7 @@
 # tsukiyo_v3 数据集配置（27 图纯 LUKS 专精收敛版）
 # 27 x num_repeats(12) = 324 样本/epoch，彻底消除单图 bucket
-# Global BS = batch_size(2) x GRADIENT_ACCUMULATION_STEPS(2) = 4 => 10 epoch ≈ 810 优化步
+# Global BS = batch_size(2) x GRADIENT_ACCUMULATION_STEPS(2) = 4 => 20 epoch ≈ 1620 优化步
+# 只在 epoch 10（810 步）与 epoch 20（1620 步）保存 LoRA，不保留中间过程
 
 [general]
 shuffle_caption = false
