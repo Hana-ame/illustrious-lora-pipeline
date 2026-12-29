@@ -523,6 +523,11 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--fast_prompts", type=str, default=None, help="合并评测：与完整评测同一常驻进程先跑的快速验收 prompt 文件")
     p.add_argument("--fast_output_dir", type=str, default=None, help="合并评测：快速验收输出目录（提供 --fast_prompts 时必填）")
     p.add_argument("--fast_weights", type=float, nargs="+", default=[1.0], help="合并评测：快速验收使用的 LoRA 权重系数")
+    p.add_argument("--seed5_prompts", type=str, default=None, help="合并评测：同一常驻进程追加的 5-seed 评测 prompt 文件（如 eval_prompts_5seed.txt）")
+    p.add_argument("--seed5_baseline_prompts", type=str, default=None, help="合并评测：5-seed 无触发词基线 prompt 文件")
+    p.add_argument("--seed5_output_dir", type=str, default=None, help="合并评测：5-seed 输出目录（提供 --seed5_prompts 时必填）")
+    p.add_argument("--seed5_epoch", type=int, default=20, help="合并评测：5-seed 使用的 LoRA 检查点 epoch")
+    p.add_argument("--seed5_weight", type=float, default=1.0, help="合并评测：5-seed 使用的 LoRA 权重系数")
     return p.parse_args()
 
 
@@ -615,6 +620,36 @@ def main() -> None:
             logger.warning("5seed 模式未传 --baseline_prompts，将退回使用 eval_prompts 跑 base 组")
             baseline_items = eval_items
 
+    seed5_items: List[PromptItem] = []
+    seed5_baseline_items: List[PromptItem] = []
+    seed5_out_root: Optional[Path] = None
+    if args.mode == "grid" and args.seed5_prompts:
+        if not args.seed5_output_dir:
+            raise ValueError("提供 --seed5_prompts 时必须同时提供 --seed5_output_dir")
+        seed5_out_root = Path(args.seed5_output_dir)
+        seed5_items = parse_prompt_file(
+            Path(args.seed5_prompts),
+            args.negative_prompt,
+            args.height,
+            args.width,
+            args.infer_steps,
+            args.guidance_scale,
+            args.flow_shift,
+        )
+        if args.seed5_baseline_prompts:
+            seed5_baseline_items = parse_prompt_file(
+                Path(args.seed5_baseline_prompts),
+                args.negative_prompt,
+                args.height,
+                args.width,
+                args.infer_steps,
+                args.guidance_scale,
+                args.flow_shift,
+            )
+        else:
+            logger.warning("合并 5-seed 未传 --seed5_baseline_prompts，将退回使用 --seed5_prompts 跑 base 组")
+            seed5_baseline_items = seed5_items
+
     def prompt_set_complete(items: List[PromptItem], directory: Path) -> bool:
         return all(
             (directory / f"p{it.index:02d}_seed{it.seed}.png").is_file()
@@ -666,6 +701,17 @@ def main() -> None:
                         out_root / f"epoch_{ep:02d}" / f"w_{w:.1f}",
                     ):
                         return False
+            if seed5_items and seed5_out_root is not None:
+                if not prompt_set_complete(
+                    seed5_baseline_items, seed5_out_root / "base"
+                ):
+                    return False
+                if not prompt_set_complete(
+                    seed5_items,
+                    seed5_out_root
+                    / f"lora_ep{args.seed5_epoch:02d}_w{args.seed5_weight:.1f}",
+                ):
+                    return False
             return True
         else:
             b_dir = out_root / "base"
@@ -719,6 +765,10 @@ def main() -> None:
             + [it.negative_prompt for it in fast_items]
             + [it.prompt for it in baseline_items]
             + [it.negative_prompt for it in baseline_items]
+            + [it.prompt for it in seed5_items]
+            + [it.negative_prompt for it in seed5_items]
+            + [it.prompt for it in seed5_baseline_items]
+            + [it.negative_prompt for it in seed5_baseline_items]
         )
     )
     text_cache = precompute_all_text_embeds(
@@ -782,6 +832,26 @@ def main() -> None:
             total_gen += g
             total_skip += s
 
+        # 4.2 合并 5-seed 无触发词 Base 组（复用同一常驻 DiT/VAE 与文本缓存）
+        if seed5_items and seed5_out_root is not None:
+            logger.info(
+                "--- [5-seed] 生成无触发词 Base 组 (%d 张) ---",
+                len(seed5_baseline_items),
+            )
+            g, s = run_prompt_set(
+                seed5_baseline_items,
+                seed5_out_root / "base",
+                args.infer_batch_size,
+                anima,
+                vae,
+                text_cache,
+                device,
+                sd_modules,
+                {"mode": "5seed_base", "epoch": "0", "lora_weight": "0.0"},
+            )
+            total_gen += g
+            total_skip += s
+
         for ep in args.epochs:
             lora_file = lora_dir / f"{args.lora_prefix}-{ep:06d}.safetensors"
             if not lora_file.is_file():
@@ -806,13 +876,25 @@ def main() -> None:
                     for w in args.fast_weights
                 )
             )
-            if not full_pending and not fast_pending:
-                logger.info("Epoch %02d 快验与完整权重目录均已完整，跳过加载 LoRA", ep)
+            seed5_pending = bool(
+                seed5_items
+                and seed5_out_root is not None
+                and ep == args.seed5_epoch
+                and not prompt_set_complete(
+                    seed5_items,
+                    seed5_out_root
+                    / f"lora_ep{ep:02d}_w{args.seed5_weight:.1f}",
+                )
+            )
+            if not full_pending and not fast_pending and not seed5_pending:
+                logger.info("Epoch %02d 快验/完整/5-seed 权重目录均已完整，跳过加载 LoRA", ep)
                 total_skip += len(args.weights) * len(eval_items)
                 total_skip += len(args.fast_weights) * len(fast_items)
+                if ep == args.seed5_epoch:
+                    total_skip += len(seed5_items)
                 continue
 
-            # 同一个 epoch 的 LoRA 只加载/热载一次：快验与完整评测共用这份常驻低秩因子
+            # 同一个 epoch 的 LoRA 只加载/热载一次：快验、完整评测与 5-seed 共用这份常驻低秩因子
             swapper.load_lora(lora_file)
             if fast_pending and fast_out_root is not None:
                 logger.info(
@@ -855,6 +937,76 @@ def main() -> None:
                     )
                     total_gen += g
                     total_skip += s
+
+            if seed5_pending and seed5_out_root is not None:
+                swapper.set_multiplier(args.seed5_weight)
+                logger.info(
+                    "--- [5-seed] 生成 LoRA 组 (epoch=%02d, w=%.1f, %d 张) ---",
+                    ep,
+                    args.seed5_weight,
+                    len(seed5_items),
+                )
+                g, s = run_prompt_set(
+                    seed5_items,
+                    seed5_out_root
+                    / f"lora_ep{ep:02d}_w{args.seed5_weight:.1f}",
+                    args.infer_batch_size,
+                    anima,
+                    vae,
+                    text_cache,
+                    device,
+                    sd_modules,
+                    {
+                        "mode": "5seed_lora",
+                        "epoch": str(ep),
+                        "lora_weight": f"{args.seed5_weight:.1f}",
+                        "lora_file": lora_file.name,
+                    },
+                )
+                total_gen += g
+                total_skip += s
+
+        if (
+            seed5_items
+            and seed5_out_root is not None
+            and args.seed5_epoch not in args.epochs
+        ):
+            seed5_lora_dir = (
+                seed5_out_root
+                / f"lora_ep{args.seed5_epoch:02d}_w{args.seed5_weight:.1f}"
+            )
+            if not prompt_set_complete(seed5_items, seed5_lora_dir):
+                lora_file = (
+                    lora_dir
+                    / f"{args.lora_prefix}-{args.seed5_epoch:06d}.safetensors"
+                )
+                if lora_file.is_file():
+                    swapper.load_lora(lora_file)
+                    swapper.set_multiplier(args.seed5_weight)
+                    g, s = run_prompt_set(
+                        seed5_items,
+                        seed5_lora_dir,
+                        args.infer_batch_size,
+                        anima,
+                        vae,
+                        text_cache,
+                        device,
+                        sd_modules,
+                        {
+                            "mode": "5seed_lora",
+                            "epoch": str(args.seed5_epoch),
+                            "lora_weight": f"{args.seed5_weight:.1f}",
+                            "lora_file": lora_file.name,
+                        },
+                    )
+                    total_gen += g
+                    total_skip += s
+                else:
+                    logger.warning(
+                        "跳过缺失的 5-seed epoch %02d 权重: %s",
+                        args.seed5_epoch,
+                        lora_file,
+                    )
         swapper.unload()
 
     else:

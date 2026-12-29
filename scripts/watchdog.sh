@@ -3,9 +3,9 @@
 # V3 watchdog: 监督并自动重试 V3 流水线阶段，保持 watchdog_status.txt 心跳，
 # 失败时写 ALERT.txt；不覆写 train.env 的单源配置，不硬编码 HF 上传策略/5seed rank。
 #
-# 默认阶段：04(train) -> 05(快验+全量合并单进程常驻评测) -> 06(拼图) -> 07(5seed) -> 08(归档)。
+# 默认阶段：04(train) -> 05(快验+全量+5-seed 合并单进程常驻评测) -> 06(拼图) -> 08(归档)。
 # 只跑训练 + 合并评测：WATCHDOG_STAGES="04 05" bash scripts/watchdog.sh
-# 可用阶段名：04 05 06 07 08（独立 05fast 已合并进 05，显式指定 05fast 会被跳过）
+# 可用阶段名：04 05 06 08（独立 05fast / 07 已合并进 05，显式指定会被跳过）
 # 其他环境变量：
 #   WATCHDOG_RANK=${WATCHDOG_RANK:-32}            # 32 或 64
 #   WATCHDOG_STAGES="04 05"                      # 默认全链
@@ -27,7 +27,7 @@ if [[ "${RANK}" != "32" && "${RANK}" != "64" ]]; then
   exit 2
 fi
 
-STAGES_STR="${WATCHDOG_STAGES:-04 05 06 07 08}"
+STAGES_STR="${WATCHDOG_STAGES:-04 05 06 08}"
 ARCHIVE_ARGS_STR="${WATCHDOG_ARCHIVE_ARGS:-}"
 # 5seed 默认 epoch=MAX_TRAIN_EPOCHS(20=1620步), weight=1.0；需要自定义可直接修改 WATCHDOG_STAGES 对应参数
 FIVE_SEED_EPOCH="${WATCHDOG_5SEED_EPOCH:-${MAX_TRAIN_EPOCHS}}"
@@ -212,7 +212,7 @@ run_named_stage() {
       run_stage "06_build_grids" bash "scripts/06_build_grids.sh" "${RANK}"
       ;;
     07)
-      run_stage "07_eval_5seed_rank${RANK}" bash "scripts/07_eval_5seed_rank${RANK}.sh" "${FIVE_SEED_EPOCH}" "${FIVE_SEED_WEIGHT}"
+      echo "[watchdog $(date '+%F %T')] skip standalone 07_eval_5seed: 已合并进 05_eval_resident_rank32.sh（同一常驻进程先快验、全量后跑 5-seed，共用 DiT/VAE/TE 与 ep20 LoRA）" >> "${RUN_LOG}"
       ;;
     08)
       # shellcheck disable=SC2206
