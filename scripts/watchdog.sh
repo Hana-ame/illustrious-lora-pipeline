@@ -3,12 +3,12 @@
 # V3 watchdog: 监督并自动重试 V3 流水线阶段，保持 watchdog_status.txt 心跳，
 # 失败时写 ALERT.txt；不覆写 train.env 的单源配置，不硬编码 HF 上传策略/5seed rank。
 #
-# 默认阶段：04(train) -> 05fast(快速验图) -> 05(全量常驻评测) -> 06(拼图) -> 07(5seed) -> 08(归档)。
-# 只跑训练 + 快速验图：WATCHDOG_STAGES="04 05fast" bash scripts/watchdog.sh
-# 可用阶段名：04 05fast 05 06 07 08
+# 默认阶段：04(train) -> 05(快验+全量合并单进程常驻评测) -> 06(拼图) -> 07(5seed) -> 08(归档)。
+# 只跑训练 + 合并评测：WATCHDOG_STAGES="04 05" bash scripts/watchdog.sh
+# 可用阶段名：04 05 06 07 08（独立 05fast 已合并进 05，显式指定 05fast 会被跳过）
 # 其他环境变量：
 #   WATCHDOG_RANK=${WATCHDOG_RANK:-32}            # 32 或 64
-#   WATCHDOG_STAGES="04 05fast"                  # 默认全链
+#   WATCHDOG_STAGES="04 05"                      # 默认全链
 #   WATCHDOG_ARCHIVE_ARGS="--skip-hf --shutdown" # 追加给 08_archive_to_remote.sh 的参数
 #   WATCHDOG_MIN_TRAIN_SECONDS=${WATCHDOG_MIN_TRAIN_SECONDS:-1200} # 训练时长下限（1620 步约 25-30 分钟）
 #   WATCHDOG_MIN_OPT_STEPS=${WATCHDOG_MIN_OPT_STEPS:-1500}         # 优化步数下限（V3 预期 1620）
@@ -27,7 +27,7 @@ if [[ "${RANK}" != "32" && "${RANK}" != "64" ]]; then
   exit 2
 fi
 
-STAGES_STR="${WATCHDOG_STAGES:-04 05fast 05 06 07 08}"
+STAGES_STR="${WATCHDOG_STAGES:-04 05 06 07 08}"
 ARCHIVE_ARGS_STR="${WATCHDOG_ARCHIVE_ARGS:-}"
 # 5seed 默认 epoch=MAX_TRAIN_EPOCHS(20=1620步), weight=1.0；需要自定义可直接修改 WATCHDOG_STAGES 对应参数
 FIVE_SEED_EPOCH="${WATCHDOG_5SEED_EPOCH:-${MAX_TRAIN_EPOCHS}}"
@@ -53,6 +53,8 @@ echo $$ > "${LOCK}"
 
 CURRENT_STAGE="init"
 STAGE_ATTEMPT=0
+STAGE_FILE="${WORK_ROOT}/.watchdog_current_stage"
+printf 'init (attempt 0)\n' > "${STAGE_FILE}"
 
 write_status() {
   local ts gpu train_alive eval_alive last
@@ -61,6 +63,9 @@ write_status() {
   train_alive=no; pgrep -f "anima_train_network.py" >/dev/null && train_alive=yes
   eval_alive=no; pgrep -f "resident_eval.py" >/dev/null && eval_alive=yes
   last=$(tail -c 1000 "${RUN_LOG}" 2>/dev/null | tr '\r' '\n' | grep -v '^[[:space:]]*$' | tail -1 | cut -c1-180)
+  local stage_line
+  stage_line=$(cat "${STAGE_FILE}" 2>/dev/null | tr -d '\r\n' || true)
+  [[ -n "${stage_line}" ]] || stage_line="${CURRENT_STAGE} (attempt ${STAGE_ATTEMPT})"
   local npz lora samples sf s5
   npz=$(find "${DATA_SUPP_DIR}" -maxdepth 1 -type f -name '*.npz' 2>/dev/null | wc -l | tr -d ' ')
   if [[ "${EXPECTED_MAIN_COUNT:-0}" -gt 0 ]]; then
@@ -73,7 +78,7 @@ write_status() {
   local tmp="${STATUS}.tmp.${BASHPID:-$$}"
   {
     echo "time: ${ts}"
-    echo "stage: ${CURRENT_STAGE} (attempt ${STAGE_ATTEMPT})"
+    echo "stage: ${stage_line}"
     echo "watchdog_pid: $$"
     echo "gpu_util%,mem_usedMiB,mem_totalMiB,tempC,powerW: ${gpu}"
     echo "train_proc: ${train_alive} | eval_proc: ${eval_alive}"
@@ -97,6 +102,7 @@ write_alert() {
 abort_short_train() {
   local reason="$1"
   CURRENT_STAGE="ABORT:train_time_too_low"
+  printf '%s (attempt %s)\n' "${CURRENT_STAGE}" "${STAGE_ATTEMPT}" > "${STAGE_FILE}"
   local msg="watchdog排查名单命中: ${reason}；终止后续步骤并立即关机"
   echo "[watchdog $(date '+%F %T')] !!! ${msg}" >> "${RUN_LOG}"
   write_alert "${msg}"
@@ -162,6 +168,7 @@ run_stage() {
   while true; do
     STAGE_ATTEMPT=$((STAGE_ATTEMPT + 1))
     CURRENT_STAGE="${name}"
+    printf '%s (attempt %s)\n' "${CURRENT_STAGE}" "${STAGE_ATTEMPT}" > "${STAGE_FILE}"
     if ! bad="$(scripts_syntax_ok)"; then
       write_alert "script syntax error:${bad}; waiting 60s for fix"
       echo "[watchdog $(date '+%F %T')] !!! syntax error in:${bad}, wait 60s" >> "${RUN_LOG}"
@@ -196,11 +203,7 @@ run_named_stage() {
       check_train_anomalies
       ;;
     05fast)
-      if [[ -f "${SCRIPT_DIR}/05_eval_fast_rank32.sh" && "${RANK}" == "32" ]]; then
-        run_stage "05_eval_fast_rank32" bash "scripts/05_eval_fast_rank32.sh"
-      else
-        echo "[watchdog $(date '+%F %T')] skip 05fast (no script for rank=${RANK})" >> "${RUN_LOG}"
-      fi
+      echo "[watchdog $(date '+%F %T')] skip standalone 05fast: 已合并进 05_eval_resident_rank32.sh（同一常驻进程先快验再全量）" >> "${RUN_LOG}"
       ;;
     05)
       run_stage "05_eval_resident_rank${RANK}" bash "scripts/05_eval_resident_rank${RANK}.sh"
@@ -238,6 +241,7 @@ for s in ${STAGES_STR}; do
 done
 
 CURRENT_STAGE="DONE"
+printf 'DONE (attempt %s)\n' "${STAGE_ATTEMPT}" > "${STAGE_FILE}"
 echo "[watchdog $(date '+%F %T')] === ALL DONE (stages: ${STAGES_STR}) ===" >> "${RUN_LOG}"
 write_status
 rm -f "${LOCK}"

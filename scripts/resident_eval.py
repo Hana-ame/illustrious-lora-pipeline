@@ -19,13 +19,15 @@ resident_eval.py — 单进程全显存常驻 Anima LoRA 评测器
    - 出完一张立刻原子写盘（.tmp.png -> .png），已存在文件自动跳过。
 
 支持两种模式：
-- --mode grid  : 常规评测（epoch_00_baseline 12 张 + epoch 10/20 × 0.8/1.0/1.2 = 84 张）
+- --mode grid  : 常规评测（epoch_00_baseline + 指定 epochs × weights；可选 --fast_prompts / --fast_output_dir
+                 在同一常驻进程内先出 4 条快验图，再继续完整评测，全程只加载一次 DiT/VAE/TE）
 - --mode 5seed : 独立 5-seed 评测（60 组无触发词 base vs 指定 epoch/weight LoRA = 120 张）
 """
 import argparse
 import gc
 import logging
 import os
+import shutil
 import sys
 import time
 from dataclasses import dataclass
@@ -517,7 +519,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--negative_prompt", type=str, default="")
     p.add_argument("--lora_apply_mode", choices=["merge", "hook"], default="merge")
     p.add_argument("--skip_baseline", action="store_true", default=False)
-    p.add_argument("--also_trigger_base", action="store_true", default=False, help="额外用同 prompt (含触发词) 跑 w=0.0 底模对照，剥离 token 构图漂移")
+    p.add_argument("--also_trigger_base", action="store_true", default=False, help="额外用同 prompt (含触发词) 跑 w=0.0 底模对照，剥离 token 构图漂移；提供 --fast_prompts 时作用于快验 prompt")
+    p.add_argument("--fast_prompts", type=str, default=None, help="合并评测：与完整评测同一常驻进程先跑的快速验收 prompt 文件")
+    p.add_argument("--fast_output_dir", type=str, default=None, help="合并评测：快速验收输出目录（提供 --fast_prompts 时必填）")
+    p.add_argument("--fast_weights", type=float, nargs="+", default=[1.0], help="合并评测：快速验收使用的 LoRA 权重系数")
     return p.parse_args()
 
 
@@ -566,6 +571,22 @@ def main() -> None:
         args.guidance_scale,
         args.flow_shift,
     )
+    fast_items: List[PromptItem] = []
+    fast_out_root: Optional[Path] = None
+    if args.mode == "grid" and args.fast_prompts:
+        if not args.fast_output_dir:
+            raise ValueError("提供 --fast_prompts 时必须同时提供 --fast_output_dir")
+        fast_out_root = Path(args.fast_output_dir)
+        fast_items = parse_prompt_file(
+            Path(args.fast_prompts),
+            args.negative_prompt,
+            args.height,
+            args.width,
+            args.infer_steps,
+            args.guidance_scale,
+            args.flow_shift,
+        )
+
     baseline_items: List[PromptItem] = []
     if args.mode == "grid" and not args.skip_baseline:
         if not args.baseline_prompts:
@@ -594,24 +615,57 @@ def main() -> None:
             logger.warning("5seed 模式未传 --baseline_prompts，将退回使用 eval_prompts 跑 base 组")
             baseline_items = eval_items
 
+    def prompt_set_complete(items: List[PromptItem], directory: Path) -> bool:
+        return all(
+            (directory / f"p{it.index:02d}_seed{it.seed}.png").is_file()
+            for it in items
+        )
+
+    def sync_fast_trigger_baseline_copy() -> None:
+        """快验同 prompt w=0 对照生成在 epoch_00_trigger_base，同步一份到 epoch_00_baseline 供拼图。"""
+        if not (fast_out_root and fast_items and args.also_trigger_base):
+            return
+        trigger_dir = fast_out_root / "epoch_00_trigger_base"
+        baseline_dir = fast_out_root / "epoch_00_baseline"
+        if not prompt_set_complete(fast_items, trigger_dir):
+            return
+        baseline_dir.mkdir(parents=True, exist_ok=True)
+        for it in fast_items:
+            name = f"p{it.index:02d}_seed{it.seed}.png"
+            src = trigger_dir / name
+            dst = baseline_dir / name
+            if not dst.is_file() or dst.stat().st_size != src.stat().st_size:
+                shutil.copy2(src, dst)
+
     def all_done_check() -> bool:
         if args.mode == "grid":
-            if baseline_items:
-                b_dir = out_root / "epoch_00_baseline"
-                for it in baseline_items:
-                    if not (b_dir / f"p{it.index:02d}_seed{it.seed}.png").is_file():
+            if baseline_items and not prompt_set_complete(
+                baseline_items, out_root / "epoch_00_baseline"
+            ):
+                return False
+            if args.also_trigger_base and not fast_items:
+                if not prompt_set_complete(eval_items, out_root / "epoch_00_trigger_base"):
+                    return False
+            if fast_items and fast_out_root is not None:
+                if args.also_trigger_base:
+                    if not prompt_set_complete(fast_items, fast_out_root / "epoch_00_trigger_base"):
                         return False
-            if args.also_trigger_base:
-                tb_dir = out_root / "epoch_00_trigger_base"
-                for it in eval_items:
-                    if not (tb_dir / f"p{it.index:02d}_seed{it.seed}.png").is_file():
+                    if not prompt_set_complete(fast_items, fast_out_root / "epoch_00_baseline"):
                         return False
+                for ep in args.epochs:
+                    for w in args.fast_weights:
+                        if not prompt_set_complete(
+                            fast_items,
+                            fast_out_root / f"epoch_{ep:02d}" / f"w_{w:.1f}",
+                        ):
+                            return False
             for ep in args.epochs:
                 for w in args.weights:
-                    w_dir = out_root / f"epoch_{ep:02d}" / f"w_{w:.1f}"
-                    for it in eval_items:
-                        if not (w_dir / f"p{it.index:02d}_seed{it.seed}.png").is_file():
-                            return False
+                    if not prompt_set_complete(
+                        eval_items,
+                        out_root / f"epoch_{ep:02d}" / f"w_{w:.1f}",
+                    ):
+                        return False
             return True
         else:
             b_dir = out_root / "base"
@@ -624,6 +678,7 @@ def main() -> None:
                     return False
             return True
 
+    sync_fast_trigger_baseline_copy()
     if all_done_check():
         logger.info("所有目标图片均已存在，零加载直接退出: %s", out_root)
         return
@@ -660,6 +715,8 @@ def main() -> None:
         set(
             [it.prompt for it in eval_items]
             + [it.negative_prompt for it in eval_items]
+            + [it.prompt for it in fast_items]
+            + [it.negative_prompt for it in fast_items]
             + [it.prompt for it in baseline_items]
             + [it.negative_prompt for it in baseline_items]
         )
@@ -673,6 +730,27 @@ def main() -> None:
 
     # 4. 执行评测主循环
     if args.mode == "grid":
+        # 4.1 快验：先出同 prompt w=0 净底模对照，图落盘后可立即看到
+        if fast_items and fast_out_root is not None and args.also_trigger_base:
+            logger.info(
+                "--- [fast] 生成同 Prompt 净底模对照 (epoch_00_trigger_base, w=0.0, %d 张) ---",
+                len(fast_items),
+            )
+            g, s = run_prompt_set(
+                fast_items,
+                fast_out_root / "epoch_00_trigger_base",
+                args.infer_batch_size,
+                anima,
+                vae,
+                text_cache,
+                device,
+                sd_modules,
+                {"epoch": "0", "lora_weight": "0.0", "control": "same_prompt_w0"},
+            )
+            total_gen += g
+            total_skip += s
+            sync_fast_trigger_baseline_copy()
+
         if baseline_items:
             logger.info("--- 生成 Baseline (epoch_00_baseline, %d 张) ---", len(baseline_items))
             g, s = run_prompt_set(
@@ -688,7 +766,7 @@ def main() -> None:
             )
             total_gen += g
             total_skip += s
-        if args.also_trigger_base:
+        if args.also_trigger_base and not fast_items:
             logger.info("--- 生成同 Prompt 净底模对照 (epoch_00_trigger_base, w=0.0, %d 张) ---", len(eval_items))
             g, s = run_prompt_set(
                 eval_items,
@@ -710,37 +788,73 @@ def main() -> None:
                 logger.warning("跳过缺失的 epoch %02d 权重: %s", ep, lora_file)
                 continue
 
-            ep_pending = False
-            for w in args.weights:
-                w_dir = out_root / f"epoch_{ep:02d}" / f"w_{w:.1f}"
-                if any(
-                    not (w_dir / f"p{it.index:02d}_seed{it.seed}.png").is_file()
-                    for it in eval_items
-                ):
-                    ep_pending = True
-                    break
-            if not ep_pending:
-                logger.info("Epoch %02d 全部权重目录已完整，跳过加载 LoRA", ep)
+            full_pending = any(
+                not prompt_set_complete(
+                    eval_items,
+                    out_root / f"epoch_{ep:02d}" / f"w_{w:.1f}",
+                )
+                for w in args.weights
+            )
+            fast_pending = bool(
+                fast_items
+                and fast_out_root is not None
+                and any(
+                    not prompt_set_complete(
+                        fast_items,
+                        fast_out_root / f"epoch_{ep:02d}" / f"w_{w:.1f}",
+                    )
+                    for w in args.fast_weights
+                )
+            )
+            if not full_pending and not fast_pending:
+                logger.info("Epoch %02d 快验与完整权重目录均已完整，跳过加载 LoRA", ep)
                 total_skip += len(args.weights) * len(eval_items)
+                total_skip += len(args.fast_weights) * len(fast_items)
                 continue
 
+            # 同一个 epoch 的 LoRA 只加载/热载一次：快验与完整评测共用这份常驻低秩因子
             swapper.load_lora(lora_file)
-            for w in args.weights:
-                w_dir = out_root / f"epoch_{ep:02d}" / f"w_{w:.1f}"
-                swapper.set_multiplier(w)
-                g, s = run_prompt_set(
-                    eval_items,
-                    w_dir,
-                    args.infer_batch_size,
-                    anima,
-                    vae,
-                    text_cache,
-                    device,
-                    sd_modules,
-                    {"epoch": str(ep), "lora_weight": f"{w:.1f}", "lora_file": lora_file.name},
+            if fast_pending and fast_out_root is not None:
+                logger.info(
+                    "--- [fast] epoch %02d 权重 %s (%d 张) ---",
+                    ep,
+                    " ".join(f"{w:.1f}" for w in args.fast_weights),
+                    len(fast_items),
                 )
-                total_gen += g
-                total_skip += s
+                for w in args.fast_weights:
+                    w_dir = fast_out_root / f"epoch_{ep:02d}" / f"w_{w:.1f}"
+                    swapper.set_multiplier(w)
+                    g, s = run_prompt_set(
+                        fast_items,
+                        w_dir,
+                        args.infer_batch_size,
+                        anima,
+                        vae,
+                        text_cache,
+                        device,
+                        sd_modules,
+                        {"epoch": str(ep), "lora_weight": f"{w:.1f}", "lora_file": lora_file.name},
+                    )
+                    total_gen += g
+                    total_skip += s
+
+            if full_pending:
+                for w in args.weights:
+                    w_dir = out_root / f"epoch_{ep:02d}" / f"w_{w:.1f}"
+                    swapper.set_multiplier(w)
+                    g, s = run_prompt_set(
+                        eval_items,
+                        w_dir,
+                        args.infer_batch_size,
+                        anima,
+                        vae,
+                        text_cache,
+                        device,
+                        sd_modules,
+                        {"epoch": str(ep), "lora_weight": f"{w:.1f}", "lora_file": lora_file.name},
+                    )
+                    total_gen += g
+                    total_skip += s
         swapper.unload()
 
     else:
