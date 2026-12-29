@@ -10,6 +10,8 @@
 #   WATCHDOG_RANK=${WATCHDOG_RANK:-32}            # 32 或 64
 #   WATCHDOG_STAGES="04 05fast"                  # 默认全链
 #   WATCHDOG_ARCHIVE_ARGS="--skip-hf --shutdown" # 追加给 08_archive_to_remote.sh 的参数
+#   WATCHDOG_MIN_TRAIN_SECONDS=${WATCHDOG_MIN_TRAIN_SECONDS:-600} # 训练时长下限
+#   WATCHDOG_MIN_OPT_STEPS=${WATCHDOG_MIN_OPT_STEPS:-400}         # 优化步数下限
 # ==============================================================================
 set -uo pipefail
 export PATH=/root/miniconda3/bin:$PATH
@@ -34,7 +36,13 @@ FIVE_SEED_WEIGHT="${WATCHDOG_5SEED_WEIGHT:-1.0}"
 RUN_LOG="${WORK_ROOT}/watchdog_run.log"
 STATUS="${WORK_ROOT}/watchdog_status.txt"
 ALERT="${WORK_ROOT}/ALERT.txt"
+INVESTIGATION_LIST="${WORK_ROOT}/watchdog_investigation_list.txt"
+LAST_STAGE_LOG="${WORK_ROOT}/.watchdog_last_stage.log"
 LOCK="${WORK_ROOT}/.watchdog.pid"
+MIN_TRAIN_SECONDS="${WATCHDOG_MIN_TRAIN_SECONDS:-600}"
+MIN_OPT_STEPS="${WATCHDOG_MIN_OPT_STEPS:-400}"
+LAST_STAGE_SECONDS=0
+touch "${RUN_LOG}"
 
 if [[ -f "${LOCK}" ]] && kill -0 "$(cat "${LOCK}" 2>/dev/null)" 2>/dev/null; then
   echo "watchdog already running pid=$(cat "${LOCK}")"
@@ -86,6 +94,59 @@ write_alert() {
   } > "${ALERT}"
 }
 
+abort_short_train() {
+  local reason="$1"
+  CURRENT_STAGE="ABORT:train_time_too_low"
+  local msg="watchdog排查名单命中: ${reason}；终止后续步骤并立即关机"
+  echo "[watchdog $(date '+%F %T')] !!! ${msg}" >> "${RUN_LOG}"
+  write_alert "${msg}"
+  {
+    echo "time: $(date '+%F %T')"
+    echo "stage: ${CURRENT_STAGE} (attempt ${STAGE_ATTEMPT})"
+    echo "reason: ${reason}"
+    echo "train_seconds: ${LAST_STAGE_SECONDS}"
+    echo "min_train_seconds: ${MIN_TRAIN_SECONDS}"
+    echo "min_opt_steps: ${MIN_OPT_STEPS}"
+    echo "action: abort remaining stages; direct shutdown (no archive, no 30s delay)"
+  } >> "${INVESTIGATION_LIST}"
+  write_status
+  kill "${HB:-}" 2>/dev/null || true
+  rm -f "${LOCK}"
+  sync
+  echo "[watchdog $(date '+%F %T')] !!! 直接关机: shutdown -h now" >> "${RUN_LOG}"
+  if [[ -x "/usr/bin/shutdown" ]]; then
+    /usr/bin/shutdown -h now
+  else
+    shutdown -h now
+  fi
+  exit 0
+}
+
+check_train_anomalies() {
+  local stage_log="${LAST_STAGE_LOG}"
+  local resumed=0 steps="" reason=""
+  if grep -q "跳过训练" "${stage_log}" 2>/dev/null; then
+    echo "[watchdog $(date '+%F %T')] 04 跳过训练（最终 LoRA 已存在），不做训练时长异常判定" >> "${RUN_LOG}"
+    return 0
+  fi
+  if grep -q "自动续训" "${stage_log}" 2>/dev/null; then
+    resumed=1
+    echo "[watchdog $(date '+%F %T')] 检测到断点续训，跳过训练时长下限判定，仅检查优化步数" >> "${RUN_LOG}"
+  fi
+  if [[ "${resumed}" -eq 0 && "${LAST_STAGE_SECONDS}" -lt "${MIN_TRAIN_SECONDS}" ]]; then
+    reason="训练总时间过低: ${LAST_STAGE_SECONDS}s < ${MIN_TRAIN_SECONDS}s"
+  fi
+  steps=$(grep -aE 'total optimization steps' "${stage_log}" 2>/dev/null | tail -1 | sed -E 's/.*: *([0-9]+).*/\1/' || true)
+  if [[ "${steps}" =~ ^[0-9]+$ && "${steps}" -lt "${MIN_OPT_STEPS}" ]]; then
+    reason="${reason:+${reason}; }优化步数过低: ${steps} < ${MIN_OPT_STEPS}"
+  fi
+  if [[ -n "${reason}" ]]; then
+    abort_short_train "${reason}"
+  else
+    echo "[watchdog $(date '+%F %T')] 训练时长/步数自检通过: ${LAST_STAGE_SECONDS}s, steps=${steps:-unknown}" >> "${RUN_LOG}"
+  fi
+}
+
 scripts_syntax_ok() {
   local f bad=""
   for f in "${SCRIPT_DIR}"/*.sh; do
@@ -97,7 +158,7 @@ scripts_syntax_ok() {
 
 run_stage() {
   local name="$1"; shift
-  local rc bad
+  local rc bad start_bytes t0
   while true; do
     STAGE_ATTEMPT=$((STAGE_ATTEMPT + 1))
     CURRENT_STAGE="${name}"
@@ -108,10 +169,14 @@ run_stage() {
       continue
     fi
     echo "[watchdog $(date '+%F %T')] >>> START ${name} (rank=${RANK}, attempt ${STAGE_ATTEMPT})" >> "${RUN_LOG}"
+    start_bytes=$(wc -c < "${RUN_LOG}" 2>/dev/null || echo 0)
     write_status
+    t0=$(date +%s)
     ( cd "${REPO_DIR}" && "$@" ) >> "${RUN_LOG}" 2>&1
     rc=$?
-    echo "[watchdog $(date '+%F %T')] <<< END ${name} rc=${rc}" >> "${RUN_LOG}"
+    LAST_STAGE_SECONDS=$(( $(date +%s) - t0 ))
+    tail -c +$((start_bytes + 1)) "${RUN_LOG}" > "${LAST_STAGE_LOG}" 2>/dev/null || true
+    echo "[watchdog $(date '+%F %T')] <<< END ${name} rc=${rc} elapsed=${LAST_STAGE_SECONDS}s" >> "${RUN_LOG}"
     write_status
     if [[ "${rc}" -eq 0 ]]; then
       rm -f "${ALERT}"
@@ -128,6 +193,7 @@ run_named_stage() {
   case "${s}" in
     04)
       run_stage "04_train_rank${RANK}" bash "scripts/04_train_rank${RANK}.sh"
+      check_train_anomalies
       ;;
     05fast)
       if [[ -f "${SCRIPT_DIR}/05_eval_fast_rank32.sh" && "${RANK}" == "32" ]]; then

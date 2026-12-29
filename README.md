@@ -44,3 +44,14 @@ tail -f /root/autodl-tmp/tsukiyo_v3/watchdog_run.log
 - 不覆写 `configs/train.env` 任何配置；rank、阶段、归档参数仅通过上面的显式环境变量控制。
 - 启动/重试前先对 `scripts/*.sh` 做 `bash -n` 语法预检；失败写 `watchdog_run.log` 和 `ALERT.txt`，阶段成功会清除 `ALERT.txt`。
 - 所有阶段脚本各自获取全局 GPU flock；watchdog 本身不占卡。
+
+### Watchdog 排查名单（异常直接终止并关机）
+
+| 异常项 | 判定（04 正常结束后） | 动作 |
+|---|---|---|
+| 训练总时间过低 | 非断点续训且 `LAST_STAGE_SECONDS < WATCHDOG_MIN_TRAIN_SECONDS`（默认 600s） | 写入 `watchdog_investigation_list.txt` 与 `ALERT.txt`，**终止 05fast/05/06/07/08 所有后续步骤，不归档，直接 `/usr/bin/shutdown -h now`**（不等 30s） |
+| 优化步数过低 | 从训练日志解析 `total optimization steps` 小于 `WATCHDOG_MIN_OPT_STEPS`（默认 400；V3 预期 810 步） | 同上，直接终止后续步骤并关机 |
+
+- 例外：04 检测到最终 LoRA 已存在而“跳过训练”，或检测到断点续训时，不做硬性训练时长下限判定（续训仍检查日志里的总优化步数）。
+- 复盘依据：V2 实际训练仅 `100` 优化步、`07:17:57 → 07:22:50` 共 `293s`（约 4 分 53 秒）即结束，属于训练时间/步数明显异常；V3 预期 `810` 步、约 `12–15` 分钟，若再次出现明显低于 600s 的训练需立即中止并排查数据 repeats、缓存命中、日志步数和权重。
+- 排查文件：`/root/autodl-tmp/tsukiyo_v3/watchdog_investigation_list.txt`、`ALERT.txt`、`watchdog_run.log`。
