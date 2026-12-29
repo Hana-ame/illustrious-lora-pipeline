@@ -22,3 +22,25 @@ bash scripts/05_eval_fast_rank32.sh      # 5. 快速科学验图（24 张 + 总�
 # 确认画风达标后，可选跑全量评测 + 归档 + 自动关机：
 bash scripts/05_eval_resident_rank32.sh   && bash scripts/06_build_grids.sh 32   && bash scripts/08_archive_to_remote.sh 32 --shutdown
 ```
+
+## Watchdog 自动链路
+
+```bash
+# 默认全链：04 -> 05fast -> 05 -> 06 -> 07 -> 08，失败自动重试，每 5s 刷新状态与 GPU 指标
+bash scripts/watchdog.sh
+
+# 只跑训练 + 快速验图（按 V3 快速验收流程先看画风）
+WATCHDOG_STAGES="04 05fast" bash scripts/watchdog.sh
+
+# 可选：归档后自动关机 / 跳过 HF 上传 / 指定 rank
+WATCHDOG_ARCHIVE_ARGS="--skip-hf --shutdown" bash scripts/watchdog.sh
+WATCHDOG_RANK=32 WATCHDOG_STAGES="04 05fast" bash scripts/watchdog.sh
+
+# 状态与日志
+cat /root/autodl-tmp/tsukiyo_v3/watchdog_status.txt
+tail -f /root/autodl-tmp/tsukiyo_v3/watchdog_run.log
+```
+
+- 不覆写 `configs/train.env` 任何配置；rank、阶段、归档参数仅通过上面的显式环境变量控制。
+- 启动/重试前先对 `scripts/*.sh` 做 `bash -n` 语法预检；失败写 `watchdog_run.log` 和 `ALERT.txt`，阶段成功会清除 `ALERT.txt`。
+- 所有阶段脚本各自获取全局 GPU flock；watchdog 本身不占卡。
