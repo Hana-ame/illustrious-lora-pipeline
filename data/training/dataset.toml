@@ -1,0 +1,22 @@
+# tsukiyo_v3 数据集配置（27 图纯 LUKS 专精收敛版）
+# 27 x num_repeats(12) = 324 样本/epoch，彻底消除单图 bucket
+# Global BS = batch_size(2) x GRADIENT_ACCUMULATION_STEPS(2) = 4 => 10 epoch ≈ 810 优化步
+
+[general]
+shuffle_caption = false
+caption_extension = ".txt"
+keep_tokens = 1
+
+[[datasets]]
+resolution = [1024, 1024]
+batch_size = 2
+enable_bucket = true
+bucket_no_upscale = true
+min_bucket_reso = 512
+max_bucket_reso = 1536
+bucket_reso_steps = 64
+flip_aug = false
+
+  [[datasets.subsets]]
+  image_dir = "/root/autodl-tmp/tsukiyo_v3/data/02_pixiv_supplement"
+  num_repeats = 12
